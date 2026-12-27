@@ -42,9 +42,7 @@ n'est pas numéroté : `Série/Season 2026/Série - 2026-12-27 - Titre.mp4`.
 
 Dans **Téléchargements**, **Supprimer** efface le fichier et ses sous-titres, après confirmation.
 
-La suppression automatique après lecture revient à votre serveur multimédia. Dans Plex : la série, **Modifier > Avancé > Supprimer les
-épisodes après lecture**. Plex doit pouvoir écrire dans le dossier et seules les lectures du compte
-administrateur comptent. Un épisode supprimé n'est pas téléchargé à nouveau.
+Un épisode supprimé, ici ou directement dans le dossier, n'est pas téléchargé à nouveau.
 
 ## DRM
 

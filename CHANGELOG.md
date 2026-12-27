@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.3
+
+- Réglages et documentation : retrait des indications sur la suppression après lecture, que l'add-on ne
+  gère pas.
+
 ## 0.1.2
 
 - Suppression d'une vidéo depuis l'onglet Téléchargements, avec confirmation : le fichier et ses
