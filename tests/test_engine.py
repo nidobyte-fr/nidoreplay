@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 import pytest
 
 from app.catalog import CatalogError
-from app.engine import Engine, in_window, last_due, next_due, plex_path
+from app.engine import Engine, has, in_window, last_due, next_due, owned, plex_path
 from app.store import SUB_DEFAULT
 from tests.conftest import ep
 
@@ -165,3 +165,30 @@ def test_noms_de_fichiers():
     assert str(plex_path("Un/Titre: ?", None, None, "2026-12-27", "Émission")) == "Un Titre/Season 2026/Un Titre - 2026-12-27 - Émission"
     assert str(plex_path("..", None, None, None, "../../etc")) == "Sans titre/Sans titre - etc"
     assert json.dumps(str(plex_path("Série", 2, 7, None, "Série"))) == json.dumps("Série/Season 02/Série - S02E07")
+
+
+@pytest.mark.parametrize("name, seen", [
+    ("Le Feuilleton - S03E05 - Autre.mkv", True), ("le.feuilleton.3x05.ts", True), ("Le Feuilleton S03E50.mp4", False),
+    ("Le Feuilleton - S13E05.mp4", False), ("Le Feuilleton du {d}.mp4", True), ("Le Feuilleton - Le grand départ.mp4", True), ("Le Feuilleton.mp4", False)])
+def test_fichiers_deja_presents(media, name, seen):
+    item = {"season": 3, "episode": 5, "day": "2026-12-24", "title": "Le grand départ"}
+    folder = media / "Series"
+    (folder / name.format(d="24-12-2026")).touch()
+    assert has(owned(folder, "Le Feuilleton"), item, "Le Feuilleton") is seen
+
+
+def test_seulement_ce_qui_manque(engine, store, media):
+    season = media / "Series" / "Le Feuilleton" / "Season 03"
+    season.mkdir(parents=True)
+    (season / "Le Feuilleton - S03E05 - Titre 5.mp4").touch()
+    sub = follow(store, pick="last", last=3)
+    assert engine.check(sub) == 2
+    assert [k for k, v in statuses(store, sub).items() if v == "attente"] == ["9004", "9003"]
+
+
+def test_rattrapage(engine, store):
+    sub = follow(store)
+    engine.check(sub)
+    store.run("UPDATE episodes SET status='fait' WHERE video_id='9005'")  # vu puis supprimé
+    assert engine.catch_up(sub, 3) == 2 and engine.catch_up(sub, 3) == 0
+    assert {k for k, v in statuses(store, sub).items() if v == "attente"} == {"9004", "9003"}

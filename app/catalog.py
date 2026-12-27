@@ -11,6 +11,7 @@ import gzip
 import html
 import io
 import json
+import logging
 import re
 import time
 import unicodedata
@@ -40,6 +41,9 @@ CHANNELS = [
 ARTE_PAGES = ("SER", "EMI", "CINEMA", "HOME")
 DRM_CHANNELS = ("tf1", "tmc", "tfx", "tf1seriesfilms", "lci", "m6", "w9", "6ter", "gulli", "parispremiere", "canal")
 FULL = {"integrale", "unitaire", ""}  # le reste : extraits, résumés, bandes-annonces
+
+
+log = logging.getLogger("nidoreplay")
 
 
 class CatalogError(Exception):
@@ -403,9 +407,10 @@ class Catalog:
                 out += source.search(term)
             except CatalogError as err:
                 errors.append(str(err))
+                log.warning("Recherche : %s", err)
         if errors and not out:
             raise CatalogError(" ; ".join(errors))
-        return out, errors
+        return sorted(out, key=lambda i: i["kind"] != "program"), errors
 
     def episodes(self, source, ref):
         return self.sources[source].episodes(ref)

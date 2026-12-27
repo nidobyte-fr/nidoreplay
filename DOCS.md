@@ -5,7 +5,7 @@
 1. Ajoutez le partage de vos séries dans Home Assistant : **Paramètres > Système > Stockage >
    Ajouter un stockage réseau**, usage **Média**, avec un compte qui peut y écrire.
 2. Ouvrez **NidoReplay** dans le panneau latéral, puis **Réglages > Dossier des séries**.
-3. Dans **Catalogue**, choisissez un programme, puis **Suivre ce programme**.
+3. Dans **Catalogue**, choisissez un programme, puis **Télécharger automatiquement**.
 
 ## Abonnements
 
@@ -14,10 +14,15 @@ programmes trouvés). L'aperçu montre les épisodes en ligne et ceux qui seront
 
 | Réglage | Effet |
 |---|---|
-| Épisodes à prendre | seulement les prochains, les derniers en ligne, ou tous |
+| Épisodes à prendre | seulement les prochains, les plus récents qui manquent, ou tous ceux qui manquent |
 | Garder / écarter si le titre contient | mots ou expressions séparés par des virgules |
 | Durée minimale | écarte les vidéos plus courtes, quand la durée est connue |
 | Dossier, jours, heures | propres à l'abonnement, sinon ceux des réglages |
+
+Un épisode **manque** s'il n'est pas dans le dossier de la série : les fichiers sont reconnus par leur
+numéro (`S01E02`, `1x02`), leur date ou leur titre, même déposés par un autre outil. Un épisode que
+NidoReplay a déjà téléchargé puis que vous avez supprimé ne compte pas comme manquant. Pour un
+abonnement existant, **Épisodes > Rattraper** reprend ce qui manque parmi les derniers.
 
 Les extraits et bandes-annonces ne sont jamais pris. Une rediffusion d'un épisode déjà vu passer est
 ignorée. Si un catalogue ne répond pas, il est relu une demi-heure plus tard.

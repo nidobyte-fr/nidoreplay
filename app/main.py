@@ -55,6 +55,7 @@ async def lifespan(_app):
         engine.start()
     if not ADDON and not PASSWORD:
         logging.warning("NIDOREPLAY_PASSWORD n'est pas défini : l'accès est refusé.")
+    logging.info("NidoReplay %s démarré, yt-dlp %s", VERSION, engine.version() or "introuvable")
     yield
     engine.stop()
 
@@ -91,7 +92,8 @@ async def guard(request: Request, call_next):
 
 
 @app.exception_handler(CatalogError)
-async def catalog_error(_request, err):
+async def catalog_error(request, err):
+    logging.warning("%s : %s", request.url.path, err)
     return JSONResponse({"detail": str(err)}, 400)
 
 
@@ -173,6 +175,10 @@ class Video(BaseModel):
 class Order(BaseModel):
     video: Video
     folder: str = Field("", max_length=500)
+
+
+class CatchUp(BaseModel):
+    count: int = Field(ge=1, le=100)
 
 
 class NewFolder(BaseModel):
@@ -283,10 +289,10 @@ def preview(body: Sub):
     data = body.model_dump()
     rows = engine.preview(data)
     folder = data["folder"] or store.settings()["folder"]
-    sample = next((i for i, kept, _ in rows if kept), None)
+    sample = next((i for i, kept, *_ in rows if kept), None)
     path = plex_path(data["name"], sample["season"], sample["episode"], sample["day"], sample["title"]) if sample else None
-    return {"items": [i | {"kept": k, "first": f} for i, k, f in rows[:200]], "total": len(rows), "kept": sum(k for _, k, _ in rows),
-            "first": sum(f for *_, f in rows), "path": f"{folder}/{path}.mp4" if path and folder else ""}
+    return {"items": [i | {"kept": k, "first": f, "here": h} for i, k, f, h in rows[:200]], "total": len(rows), "kept": sum(k for _, k, *_ in rows),
+            "first": sum(f for _, _, f, _ in rows), "path": f"{folder}/{path}.mp4" if path and folder else ""}
 
 
 @app.post("/api/subs")
@@ -322,6 +328,12 @@ def enable_sub(sub_id: int, body: Enabled):
 def check_sub(sub_id: int):
     _known(sub_id)
     return {"added": engine.check(sub_id)}
+
+
+@app.post("/api/subs/{sub_id}/catchup")
+def catch_up(sub_id: int, body: CatchUp):
+    _known(sub_id)
+    return {"added": engine.catch_up(sub_id, body.count)}
 
 
 @app.get("/api/subs/{sub_id}/episodes")

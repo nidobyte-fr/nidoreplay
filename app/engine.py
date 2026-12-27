@@ -19,6 +19,7 @@ from .catalog import FULL, CatalogError, norm, numbering
 
 log = logging.getLogger("nidoreplay")
 VIDEO = {".mp4", ".mkv", ".webm", ".mov", ".ts"}
+OWNED = VIDEO | {".avi", ".m4v", ".mpg"}
 RETRY = 1800  # délai avant de relire un catalogue en panne
 TRIES = 3
 
@@ -89,6 +90,36 @@ def plex_path(series, season, episode, day, title) -> Path:
     if day:
         return Path(show, f"Season {day[:4]}", f"{show} - {day}{tail}")
     return Path(show, f"{show}{tail}")
+
+
+def owned(folder: Path, series) -> list[str]:
+    """Noms des vidéos déjà rangées pour cette série, quel que soit l'outil qui les a déposées."""
+    name = norm(series)
+    try:
+        entries = [e for e in folder.iterdir() if f"{norm(e.stem if e.is_file() else e.name)} ".startswith(f"{name} ")]
+        files = [e for e in entries if e.is_file()]
+        for e in entries:
+            if e.is_dir() and norm(e.name) == name:
+                files += [f for f in e.rglob("*") if f.is_file()]
+    except OSError:
+        return []
+    return [f.stem for f in files if f.suffix.lower() in OWNED]
+
+
+def has(names, item, series) -> bool:
+    """L'épisode est-il parmi ces fichiers : même numéro, sinon même date, sinon même titre."""
+    if item["episode"]:
+        season, episode = item["season"] or 1, item["episode"]
+        number = re.compile(rf"(?<![a-z0-9])(s0*{season}[ ._-]*e(p\.?)?|0*{season}x)0*{episode}(?!\d)", re.I)
+        if any(number.search(n) for n in names):
+            return True
+    if item["day"]:
+        y, m, d = item["day"].split("-")
+        date = re.compile(rf"(?<!\d)({y}[ ._-]?{m}[ ._-]?{d}|{d}[ ._-]?{m}[ ._-]?{y})(?!\d)")
+        if any(date.search(n) for n in names):
+            return True
+    title = norm(item["title"])
+    return len(title) >= 8 and title != norm(series) and any(f" {title} " in f" {norm(n)} " for n in names)
 
 
 # --- Moteur -------------------------------------------------------------------
@@ -189,12 +220,35 @@ class Engine:
         return self.catalog.episodes(sub["source"], sub["ref"])
 
     def preview(self, sub):
-        """Ce que donnerait l'abonnement : (épisode, retenu par les critères, à télécharger au premier passage)."""
+        """Ce que donnerait l'abonnement : (épisode, retenu, à télécharger au premier passage, déjà dans le dossier)."""
         items = newest(self.listing(sub))
         kept = [i for i in items if matches(sub, i)]
         first = {"all": kept, "last": kept[:sub["last"]], "new": []}[sub["pick"]]
         chosen, known = {id(i) for i in first}, {id(i) for i in kept}
-        return [(i, id(i) in known, id(i) in chosen) for i in items]
+        names = self.owned(sub)
+        rows = []
+        for i in items:
+            here = has(names, i, sub["name"])
+            rows.append((i, id(i) in known, id(i) in chosen and not here, here))
+        return rows
+
+    def owned(self, sub):
+        folder = sub["folder"] or self.store.settings()["folder"]
+        return owned(self.folder(folder), sub["name"]) if folder else []
+
+    def catch_up(self, sub_id, count):
+        """Reprend, parmi les derniers épisodes en ligne, ceux qui manquent. Un épisode déjà téléchargé puis supprimé ne manque pas."""
+        self.check(sub_id)
+        sub = self.store.subs(sub_id)[0]
+        latest = [i for i, kept, *_ in self.preview(sub) if kept][:count]
+        names, added = self.owned(sub), 0
+        for i in latest:
+            row = self.store.rows("SELECT id, status, message FROM episodes WHERE source=? AND video_id=?", i["source"], i["id"])
+            if row and row[0]["status"] in ("ignore", "annule", "erreur") and row[0]["message"] != "Rediffusion" and not has(names, i, sub["name"]):
+                self.store.ep_set(row[0]["id"], status="attente", tries=0, next_try=0, message="", folder=sub["folder"], series=sub["name"], sub_id=sub_id)
+                added += 1
+        self.wake.set()
+        return added
 
     def check(self, sub_id):
         with self.check_lock:
@@ -212,18 +266,18 @@ class Engine:
             finally:
                 self.checking = ""
             added = 0
-            for item, kept, chosen in items:
+            for item, kept, chosen, here in items:
                 if not kept:
                     # Gardé en mémoire : assouplir un critère plus tard ne lance pas tout l'historique.
                     if item.get("type", "") in FULL and not (item["day"] and item["day"] > datetime.now().date().isoformat()):
                         self.store.add_episode(item, "ignore", sub_id, sub["folder"], sub["name"], message="Écarté par les critères")
                     continue
-                wanted = chosen or bool(sub["last_ok"])
+                wanted = (chosen or bool(sub["last_ok"])) and not here
                 again = item["episode"] and self.store.rows(
                     "SELECT 1 FROM episodes WHERE sub_id=? AND season IS ? AND episode=? AND NOT (source=? AND video_id=?)",
                     sub_id, item["season"], item["episode"], item["source"], item["id"])
                 status = "attente" if wanted and not again else "ignore"
-                note = "" if status == "attente" else "Rediffusion" if again else "Déjà en ligne avant l'abonnement"
+                note = "" if status == "attente" else "Rediffusion" if again else "Déjà dans le dossier" if here else "Déjà en ligne avant l'abonnement"
                 if self.store.add_episode(item, status, sub_id, sub["folder"], sub["name"], message=note) and status == "attente":
                     added += 1
             empty = "" if items else "Aucun épisode en ligne pour le moment"
