@@ -16,7 +16,7 @@ programmes trouvés). L'aperçu montre les épisodes en ligne et ceux qui seront
 |---|---|
 | Épisodes à prendre | seulement les prochains, les plus récents qui manquent, ou tous ceux qui manquent |
 | Garder / écarter si le titre contient | mots ou expressions séparés par des virgules |
-| Durée minimale | écarte les vidéos plus courtes, quand la durée est connue |
+| Durée minimale | écarte les vidéos plus courtes ; vide : celle des réglages |
 | Dossier, jours, heures | propres à l'abonnement, sinon ceux des réglages |
 
 Un épisode **manque** s'il n'est pas dans le dossier de la série : les fichiers sont reconnus par leur
@@ -24,7 +24,9 @@ numéro (`S01E02`, `1x02`), leur date ou leur titre, même déposés par un autr
 NidoReplay a déjà téléchargé puis que vous avez supprimé ne compte pas comme manquant. Pour un
 abonnement existant, **Épisodes > Rattraper** reprend ce qui manque parmi les derniers.
 
-Les extraits et bandes-annonces ne sont jamais pris. Une rediffusion d'un épisode déjà vu passer est
+Les extraits et bandes-annonces ne sont jamais pris : ils sont reconnus par le type que donne la chaîne,
+par leur titre et par la **durée minimale** des réglages (5 minutes par défaut). Ils restent
+téléchargeables à la main. Une rediffusion d'un épisode déjà vu passer est
 ignorée. Si un catalogue ne répond pas, il est relu une demi-heure plus tard.
 
 ## Téléchargements
@@ -36,9 +38,11 @@ caché `.nidoreplay` à côté de la destination, puis déplacé une fois comple
 Rangement : `Série/Season 01/Série - S01E02 - Titre.mp4`, ou la date de diffusion quand l'épisode
 n'est pas numéroté : `Série/Season 2026/Série - 2026-12-27 - Titre.mp4`.
 
-## Suppression après lecture
+## Suppression
 
-Laissez-la à votre serveur multimédia. Dans Plex : la série, **Modifier > Avancé > Supprimer les
+Dans **Téléchargements**, **Supprimer** efface le fichier et ses sous-titres, après confirmation.
+
+La suppression automatique après lecture revient à votre serveur multimédia. Dans Plex : la série, **Modifier > Avancé > Supprimer les
 épisodes après lecture**. Plex doit pouvoir écrire dans le dossier et seules les lectures du compte
 administrateur comptent. Un épisode supprimé n'est pas téléchargé à nouveau.
 

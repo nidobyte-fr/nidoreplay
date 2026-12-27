@@ -46,6 +46,9 @@ FULL = {"integrale", "unitaire", ""}  # le reste : extraits, résumés, bandes-a
 log = logging.getLogger("nidoreplay")
 
 
+EXTRACT = re.compile(r" (bandes? annonces?|teasers?|trailers?|extraits?|making of) ")
+
+
 class CatalogError(Exception):
     """Catalogue injoignable ou illisible ; le message est affiché tel quel."""
 
@@ -64,6 +67,11 @@ def integer(value):
         return int(value)
     except (TypeError, ValueError):
         return None
+
+
+def is_extract(item) -> bool:
+    """Extrait, résumé ou bande-annonce, d'après le type donné par la chaîne ou le titre."""
+    return item.get("type", "") not in FULL or bool(EXTRACT.search(f" {norm(item['title'])} "))
 
 
 def day_of(value):
@@ -276,10 +284,12 @@ class Arte:
         if self.GROUP.fullmatch(ref):
             return program("arte", ref, title, image, "Arte", sub)
         if self.SHOW.fullmatch(ref):
+            kind = raw["kind"].get("code") if isinstance(raw.get("kind"), dict) else None
             span = raw.get("availability") if isinstance(raw.get("availability"), dict) else {}
             return video("arte", ref, sub or title, f"{ARTE_SITE}/fr/videos/{ref}/", program=title if sub else "",
                          day=day_of(span.get("start")), duration=integer(raw.get("duration")), image=image,
-                         summary=clean(raw.get("teaserText") or raw.get("shortDescription"))[:400])
+                         summary=clean(raw.get("teaserText") or raw.get("shortDescription"))[:400],
+                         type="extrait" if kind and not str(kind).startswith("SHOW") else "")
         return None
 
     def _zones(self, url, params=None):
@@ -396,7 +406,7 @@ class Catalog:
 
     def latest(self, cid):
         c, source = self.channel(cid)
-        return [v for v in source.latest(c["path"]) if v.get("type", "") in FULL]
+        return [v for v in source.latest(c["path"]) if not is_extract(v)]
 
     def search(self, term, sources=None):
         out, errors = [], []

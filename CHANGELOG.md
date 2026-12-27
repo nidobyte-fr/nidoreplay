@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.2
+
+- Suppression d'une vidéo depuis l'onglet Téléchargements, avec confirmation : le fichier et ses
+  sous-titres sont effacés, l'épisode n'est pas repris. Les autres lignes se retirent de la liste.
+- Extraits et bandes-annonces reconnus aussi par leur titre, et masqués dans le catalogue.
+- Réglage **Durée minimale** (5 minutes par défaut) pour tous les abonnements, contrôlé avec la durée
+  réelle avant de télécharger.
+
 ## 0.1.1
 
 - Abonnement : les plus récents ou tous les épisodes **qui manquent**. Ce qui est déjà dans le dossier

@@ -15,7 +15,7 @@ from collections import deque
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from .catalog import FULL, CatalogError, norm, numbering
+from .catalog import CatalogError, is_extract, norm, numbering
 
 log = logging.getLogger("nidoreplay")
 VIDEO = {".mp4", ".mkv", ".webm", ".mov", ".ts"}
@@ -25,15 +25,16 @@ TRIES = 3
 
 
 # --- Règles pures -------------------------------------------------------------
-def matches(sub, item) -> bool:
-    if item.get("type", "") not in FULL:
+def matches(sub, item, shortest=0) -> bool:
+    if is_extract(item):
         return False
     text = f" {norm(item['program'])} {norm(item['title'])} "
     if sub["include"] and not any(f" {norm(w)}" in text for w in sub["include"]):
         return False
     if any(f" {norm(w)}" in text for w in sub["exclude"] if norm(w)):
         return False
-    if sub["min_minutes"] and item["duration"] and item["duration"] < sub["min_minutes"] * 60:
+    # Une durée de moins d'une minute est douteuse : yt-dlp tranchera avec la durée réelle.
+    if (item["duration"] or 0) >= 60 and item["duration"] < (sub["min_minutes"] or shortest) * 60:
         return False
     return not (item["day"] and item["day"] > datetime.now().date().isoformat())
 
@@ -222,7 +223,8 @@ class Engine:
     def preview(self, sub):
         """Ce que donnerait l'abonnement : (épisode, retenu, à télécharger au premier passage, déjà dans le dossier)."""
         items = newest(self.listing(sub))
-        kept = [i for i in items if matches(sub, i)]
+        shortest = self.store.settings()["min_minutes"]
+        kept = [i for i in items if matches(sub, i, shortest)]
         first = {"all": kept, "last": kept[:sub["last"]], "new": []}[sub["pick"]]
         chosen, known = {id(i) for i in first}, {id(i) for i in kept}
         names = self.owned(sub)
@@ -269,7 +271,7 @@ class Engine:
             for item, kept, chosen, here in items:
                 if not kept:
                     # Gardé en mémoire : assouplir un critère plus tard ne lance pas tout l'historique.
-                    if item.get("type", "") in FULL and not (item["day"] and item["day"] > datetime.now().date().isoformat()):
+                    if not is_extract(item) and not (item["day"] and item["day"] > datetime.now().date().isoformat()):
                         self.store.add_episode(item, "ignore", sub_id, sub["folder"], sub["name"], message="Écarté par les critères")
                     continue
                 wanted = (chosen or bool(sub["last_ok"])) and not here
@@ -341,6 +343,30 @@ class Engine:
         if current and current["id"] == ep_id and process:
             process.terminate()
 
+    def delete(self, ep_id):
+        """Supprime le fichier et ses sous-titres. L'épisode reste connu : il ne sera pas repris."""
+        self.cancel(ep_id)
+        row = self.store.episode(ep_id)
+        if row and row["file"]:
+            media = self.folder(row["file"])
+            try:
+                if media.is_file():
+                    media.unlink()
+                for srt in media.parent.glob("*.srt") if media.parent.is_dir() else []:
+                    if srt.name in (f"{media.stem}.srt", f"{media.stem}.fr.srt"):
+                        srt.unlink()
+                show = self.folder(row["folder"] or self.store.settings()["folder"])
+                for parent in media.parents:  # dossiers de saison et de série devenus vides
+                    if show not in parent.parents:
+                        break
+                    parent.rmdir()
+            except OSError as err:
+                if media.exists():
+                    log.warning("Suppression de %s : %s", media, err)
+                    raise CatalogError("Suppression refusée : le dossier est-il accessible en écriture ?") from err
+            log.info("Supprimé : %s", media)
+        self.store.ep_set(ep_id, status="supprime", message="")
+
     def fetch(self, row):
         item, settings = json.loads(row["data"]), self.store.settings()
         try:
@@ -366,6 +392,10 @@ class Engine:
                 "-f", f"bv*[height<=?{high}]+ba/b[height<=?{high}]/b", "--merge-output-format", "mp4", "--concurrent-fragments", "3",
                 "--retries", "5", "--fragment-retries", "10", "-P", str(work), "-o", "video.%(ext)s", "--progress-template",
                 "download:@@%(progress.downloaded_bytes)s|%(progress.total_bytes,progress.total_bytes_estimate)s|%(progress.speed)s"]
+        owner = self.store.subs(row["sub_id"]) if row["sub_id"] and not row["urgent"] else []
+        shortest = (owner[0]["min_minutes"] or settings["min_minutes"]) if owner else 0
+        if shortest:
+            args += ["--match-filters", f"duration>=?{shortest * 60}"]
         if settings["subtitles"]:
             args += ["--write-subs", "--sub-langs", "fr.*", "--convert-subs", "srt"]
         with self.tool_lock:
@@ -398,7 +428,7 @@ class Engine:
             log.warning("yt-dlp, épisode %s : %s", row["id"], text[-1500:])
             errors = [x for x in tail if x.startswith("ERROR:")]
             return self.fail(row, re.sub(r"^ERROR:\s*(\[[^\]]+\]\s*)?", "", errors[-1])[:300] if errors else "yt-dlp a échoué, voir le journal")
-        return self._store(row, item, base, work)
+        return self._store(row, item, base, work, text)
 
     def _line(self, line, tail):
         if not line.startswith("@@"):
@@ -416,8 +446,11 @@ class Engine:
         if self.current is not None:
             self.current.update(percent=min(100, round(100 * done / total)) if done and total else None, speed=number(speed))
 
-    def _store(self, row, item, base, work):
+    def _store(self, row, item, base, work, text=""):
         files = [f for f in work.iterdir() if f.suffix in VIDEO]
+        if not files and "does not pass filter" in text:
+            shutil.rmtree(work, ignore_errors=True)
+            return self.store.ep_set(row["id"], status="ignore", message="Trop court : extrait ou bande-annonce")
         if not files:
             return self.fail(row, "Aucun fichier vidéo produit")
         media = max(files, key=lambda f: f.stat().st_size)

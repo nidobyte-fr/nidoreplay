@@ -21,6 +21,8 @@ if 'uuid-3' in url:
     print('ERROR: [francetv] uuid-3: Unable to download JSON metadata: HTTP Error 500'); sys.exit(1)
 if 'uuid-4' in url:
     print('@@10|100|5', flush=True); time.sleep(30)
+if 'uuid-5' in url and '--match-filters' in a:
+    print('[download] x does not pass filter (duration>=?300), skipping ..'); sys.exit(0)
 print('@@50|100|1000'); print('@@NA|NA|NA')
 (work / 'video.mp4').write_bytes(b'x' * 1000)
 (work / 'video.fr.srt').write_text('1')
@@ -192,3 +194,47 @@ def test_rattrapage(engine, store):
     store.run("UPDATE episodes SET status='fait' WHERE video_id='9005'")  # vu puis supprimé
     assert engine.catch_up(sub, 3) == 2 and engine.catch_up(sub, 3) == 0
     assert {k for k, v in statuses(store, sub).items() if v == "attente"} == {"9004", "9003"}
+
+
+def test_extraits_ecartes(engine, store, site):
+    site.episodes = [ep(1), ep(2, episode_title="Bande-annonce : la suite"), ep(3, duration=90), ep(4, duration=30), ep(5, type="resume")]
+    sub = follow(store, pick="all")
+    assert engine.check(sub) == 2  # la durée de 30 s, douteuse, sera contrôlée par yt-dlp
+    assert {k for k, v in statuses(store, sub).items() if v == "attente"} == {"9001", "9004"}
+
+
+def test_duree_reelle_controlee(engine, store):
+    sub = follow(store, pick="last", last=1)
+    engine.check(sub)
+    engine.fetch(engine.pick())
+    row = store.rows("SELECT * FROM episodes WHERE video_id='9005'")[0]
+    assert row["status"] == "ignore" and "Trop court" in row["message"]
+    store.ep_set(row["id"], status="attente", urgent=1)  # demandé à la main : pas de limite
+    engine.fetch(engine.pick())
+    assert store.episode(row["id"])["status"] == "fait"
+
+
+def test_suppression(engine, store, media):
+    row = order(store, 1)
+    engine.fetch(row)
+    show = media / "Series" / "Le Feuilleton"
+    other = show / "Season 03" / "Le Feuilleton - S03E02.mp4"
+    other.touch()
+    engine.delete(row["id"])
+    assert [f.name for f in (show / "Season 03").iterdir()] == [other.name]
+    assert store.episode(row["id"])["status"] == "supprime" and engine.pick() is None
+    other.unlink()
+    store.ep_set(row["id"], status="attente")
+    engine.fetch(store.episode(row["id"]))
+    engine.delete(row["id"])
+    assert not show.exists() and (media / "Series").is_dir()
+
+
+def test_suppression_hors_dossier_refusee(engine, store, tmp_path):
+    outside = tmp_path / "secret.mp4"
+    outside.touch()
+    row = order(store, 1)
+    store.ep_set(row["id"], status="fait", file=str(outside))
+    with pytest.raises(CatalogError):
+        engine.delete(row["id"])
+    assert outside.exists()

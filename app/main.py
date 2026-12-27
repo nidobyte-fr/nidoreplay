@@ -21,7 +21,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field, StringConstraints
 
 from . import VERSION
-from .catalog import CHANNELS, Catalog, CatalogError, channel_support, norm
+from .catalog import CHANNELS, Catalog, CatalogError, channel_support, is_extract, norm
 from .engine import Engine, next_due, plex_path, safe
 from .store import Store
 
@@ -156,6 +156,7 @@ class Settings(BaseModel):
     height: Literal[540, 720, 1080, 2160]
     subtitles: bool
     min_free_gb: int = Field(ge=0, le=1000)
+    min_minutes: int = Field(5, ge=0, le=600)
 
 
 class Video(BaseModel):
@@ -202,7 +203,7 @@ def state():
         due = next_due(s["times"] or settings["times"], s["days"], now) if s["enabled"] else None
         s |= {"counts": counts.get(s["id"], {}), "next": due.timestamp() if due else None}
     episodes = store.rows("""SELECT id, sub_id, data, series, season, episode, day, status, urgent, message, file, size, next_try, updated FROM episodes
-                             WHERE status != 'ignore' ORDER BY CASE status WHEN 'encours' THEN 0 WHEN 'attente' THEN 1 ELSE 2 END,
+                             WHERE status NOT IN ('ignore', 'supprime') ORDER BY CASE status WHEN 'encours' THEN 0 WHEN 'attente' THEN 1 ELSE 2 END,
                              CASE status WHEN 'attente' THEN -urgent ELSE -updated END, day LIMIT 200""")
     for e in episodes:
         item = json.loads(e.pop("data"))
@@ -239,7 +240,7 @@ def program_episodes(source: Literal["francetv", "arte"], ref: str):
 
 def _mark(items):
     known = {(r["source"], r["video_id"]): r["status"] for r in store.rows("SELECT source, video_id, status FROM episodes")}
-    return [i | {"status": known.get((i["source"], i["id"]))} if i["kind"] == "video" else i for i in items]
+    return [i | {"status": known.get((i["source"], i["id"])), "extract": is_extract(i)} if i["kind"] == "video" else i for i in items]
 
 
 @app.get("/api/guide")
@@ -385,6 +386,14 @@ def retry(ep_id: int):
 @app.post("/api/episodes/{ep_id}/cancel")
 def cancel(ep_id: int):
     engine.cancel(ep_id)
+    return {"ok": True}
+
+
+@app.delete("/api/episodes/{ep_id}")
+def delete_episode(ep_id: int):
+    if not store.episode(ep_id):
+        raise HTTPException(404, "Épisode introuvable")
+    engine.delete(ep_id)
     return {"ok": True}
 
 
