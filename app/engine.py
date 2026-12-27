@@ -1,0 +1,399 @@
+"""Vérification planifiée des abonnements et téléchargement par yt-dlp."""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+from collections import deque
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from .catalog import FULL, CatalogError, norm, numbering
+
+log = logging.getLogger("nidoreplay")
+VIDEO = {".mp4", ".mkv", ".webm", ".mov", ".ts"}
+RETRY = 1800  # délai avant de relire un catalogue en panne
+TRIES = 3
+
+
+# --- Règles pures -------------------------------------------------------------
+def matches(sub, item) -> bool:
+    if item.get("type", "") not in FULL:
+        return False
+    text = f" {norm(item['program'])} {norm(item['title'])} "
+    if sub["include"] and not any(f" {norm(w)}" in text for w in sub["include"]):
+        return False
+    if any(f" {norm(w)}" in text for w in sub["exclude"] if norm(w)):
+        return False
+    if sub["min_minutes"] and item["duration"] and item["duration"] < sub["min_minutes"] * 60:
+        return False
+    return not (item["day"] and item["day"] > datetime.now().date().isoformat())
+
+
+def newest(items):
+    return sorted(items, key=lambda i: (i["day"] or "", i["season"] or 0, i["episode"] or 0), reverse=True)
+
+
+def last_due(times, days, now):
+    """Dernier passage prévu, ou None. days : 0 = lundi ; vide = tous les jours."""
+    slots = []
+    for back in range(8):
+        day = now - timedelta(days=back)
+        if days and day.weekday() not in days:
+            continue
+        for t in times:
+            slot = day.replace(hour=int(t[:2]), minute=int(t[3:]), second=0, microsecond=0)
+            if slot <= now:
+                slots.append(slot)
+    return max(slots, default=None)
+
+
+def next_due(times, days, now):
+    slots = []
+    for ahead in range(8):
+        day = now + timedelta(days=ahead)
+        if not days or day.weekday() in days:
+            slots += [day.replace(hour=int(t[:2]), minute=int(t[3:]), second=0, microsecond=0) for t in times]
+    return min((s for s in slots if s > now), default=None)
+
+
+def in_window(window, now) -> bool:
+    low, high = window
+    if not low or not high or low == high:
+        return True
+    t = now.strftime("%H:%M")
+    return low <= t < high if low < high else t >= low or t < high
+
+
+def safe(name, limit=120) -> str:
+    name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', " ", name or "")
+    name = re.sub(r"\s+", " ", name).strip(" .")
+    while len(name.encode()) > limit:
+        name = name[:-1]
+    return name.strip(" .") or "Sans titre"
+
+
+def plex_path(series, season, episode, day, title) -> Path:
+    """Rangement lu par Plex, Emby et Jellyfin : numéro d'épisode, sinon date de diffusion."""
+    show = safe(series or title)
+    tail = "" if not title or norm(title) == norm(series) else f" - {safe(title)}"
+    if episode:
+        return Path(show, f"Season {season or 1:02d}", f"{show} - S{season or 1:02d}E{episode:02d}{tail}")
+    if day:
+        return Path(show, f"Season {day[:4]}", f"{show} - {day}{tail}")
+    return Path(show, f"{show}{tail}")
+
+
+# --- Moteur -------------------------------------------------------------------
+class Engine:
+    def __init__(self, store, catalog, data: Path, roots, command=None):
+        self.store, self.catalog, self.data, self.roots = store, catalog, data, [Path(r) for r in roots]
+        self.command = command or [sys.executable, "-m", "yt_dlp"]
+        self.wake, self.check_lock, self.tool_lock = threading.Event(), threading.Lock(), threading.RLock()
+        self.current: dict | None = None
+        self.process: subprocess.Popen | None = None
+        self.checking: str = ""
+        self.stopping = False
+
+    def start(self):
+        for target in (self._schedule, self._download):
+            threading.Thread(target=target, daemon=True, name=target.__name__).start()
+
+    def stop(self):
+        self.stopping = True
+        self.wake.set()
+        if self.process:
+            self.process.terminate()
+
+    # Dossiers
+    def folder(self, path) -> Path:
+        """Dossier demandé, seulement s'il est dans un emplacement autorisé."""
+        p = Path(path or "/").resolve()
+        if not any(p == r.resolve() or r.resolve() in p.parents for r in self.roots):
+            raise CatalogError("Dossier hors des emplacements autorisés")
+        return p
+
+    # yt-dlp
+    @property
+    def library(self):
+        return self.data / "yt-dlp"
+
+    def env(self):
+        env = os.environ | {"PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8"}
+        env.pop("SUPERVISOR_TOKEN", None)
+        if self.library.is_dir():
+            env["PYTHONPATH"] = str(self.library)
+        return env
+
+    def version(self):
+        try:
+            return subprocess.run([*self.command, "--version"], capture_output=True, text=True, timeout=60, env=self.env()).stdout.strip()
+        except (OSError, subprocess.TimeoutExpired):
+            return ""
+
+    def update_tool(self):
+        """Installe la dernière version de yt-dlp publiée sur PyPI, à côté de celle de l'image."""
+        new, old = self.data / "yt-dlp-new", self.data / "yt-dlp-old"
+        with self.tool_lock:
+            if self.process:
+                raise CatalogError("Attendez la fin du téléchargement en cours")
+            shutil.rmtree(new, ignore_errors=True)
+            r = subprocess.run([sys.executable, "-m", "pip", "install", "--no-cache-dir", "--disable-pip-version-check", "--quiet",
+                                "--only-binary", ":all:", "--target", str(new), "yt-dlp"], capture_output=True, text=True, timeout=600)
+            if r.returncode:
+                log.warning("Mise à jour de yt-dlp : %s", r.stderr[-800:])
+                raise CatalogError("La mise à jour de yt-dlp a échoué, la version actuelle reste en place")
+            shutil.rmtree(old, ignore_errors=True)
+            if self.library.exists():
+                self.library.rename(old)
+            new.rename(self.library)
+            if not self.version():
+                shutil.rmtree(self.library, ignore_errors=True)
+                if old.exists():
+                    old.rename(self.library)
+                raise CatalogError("La nouvelle version de yt-dlp ne démarre pas, l'ancienne reste en place")
+            shutil.rmtree(old, ignore_errors=True)
+        return self.version()
+
+    def playlist(self, url):
+        try:
+            r = subprocess.run([*self.command, "--ignore-config", "--flat-playlist", "-J", "--", url], capture_output=True, text=True,
+                               timeout=120, env=self.env())
+            data = json.loads(r.stdout)
+        except (OSError, ValueError, subprocess.TimeoutExpired) as err:
+            raise CatalogError("Arte : la liste des épisodes n'a pas pu être lue") from err
+        return [e for e in (data or {}).get("entries") or [] if e]
+
+    # Abonnements
+    def listing(self, sub):
+        if sub["kind"] == "search":
+            # Les vidéos trouvées, plus tous les épisodes des programmes dont le titre correspond.
+            found, _ = self.catalog.search(sub["ref"], [sub["source"]] if sub["source"] != "all" else None)
+            words = norm(sub["ref"]).split()
+            hits = [i for i in found if all(w in norm(f"{i.get('program', '')} {i['title']}") for w in words)]
+            out = {}
+            for show in [i for i in hits if i["kind"] == "program"][:5]:
+                for i in self.catalog.episodes(show["source"], show["ref"]):
+                    out.setdefault((i["source"], i["id"]), i | {"program": i["program"] or show["title"]})
+            for i in hits:
+                if i["kind"] == "video":
+                    out.setdefault((i["source"], i["id"]), i)
+            return list(out.values())
+        return self.catalog.episodes(sub["source"], sub["ref"])
+
+    def preview(self, sub):
+        """Ce que donnerait l'abonnement : (épisode, retenu par les critères, à télécharger au premier passage)."""
+        items = newest(self.listing(sub))
+        kept = [i for i in items if matches(sub, i)]
+        first = {"all": kept, "last": kept[:sub["last"]], "new": []}[sub["pick"]]
+        chosen, known = {id(i) for i in first}, {id(i) for i in kept}
+        return [(i, id(i) in known, id(i) in chosen) for i in items]
+
+    def check(self, sub_id):
+        with self.check_lock:
+            found = self.store.subs(sub_id)
+            if not found:
+                return 0
+            sub = found[0]
+            self.checking = sub["name"]
+            self.store.sub_set(sub_id, last_try=time.time())
+            try:
+                items = self.preview(sub)
+            except CatalogError as err:
+                self.store.sub_set(sub_id, message=str(err))
+                raise
+            finally:
+                self.checking = ""
+            added = 0
+            for item, kept, chosen in items:
+                if not kept:
+                    # Gardé en mémoire : assouplir un critère plus tard ne lance pas tout l'historique.
+                    if item.get("type", "") in FULL and not (item["day"] and item["day"] > datetime.now().date().isoformat()):
+                        self.store.add_episode(item, "ignore", sub_id, sub["folder"], sub["name"], message="Écarté par les critères")
+                    continue
+                wanted = chosen or bool(sub["last_ok"])
+                again = item["episode"] and self.store.rows(
+                    "SELECT 1 FROM episodes WHERE sub_id=? AND season IS ? AND episode=? AND NOT (source=? AND video_id=?)",
+                    sub_id, item["season"], item["episode"], item["source"], item["id"])
+                status = "attente" if wanted and not again else "ignore"
+                note = "" if status == "attente" else "Rediffusion" if again else "Déjà en ligne avant l'abonnement"
+                if self.store.add_episode(item, status, sub_id, sub["folder"], sub["name"], message=note) and status == "attente":
+                    added += 1
+            empty = "" if items else "Aucun épisode en ligne pour le moment"
+            self.store.sub_set(sub_id, last_ok=time.time(), message=empty)
+            log.info("%s : %d épisode(s) en ligne, %d à télécharger", sub["name"], len(items), added)
+            self.wake.set()
+            return added
+
+    def due(self, sub, now):
+        times = sub["times"] or self.store.settings()["times"]
+        slot = last_due(times, sub["days"], now)
+        late = not sub["last_ok"] or (slot and slot.timestamp() > sub["last_ok"])
+        return bool(late and now.timestamp() - sub["last_try"] > RETRY)
+
+    def _schedule(self):
+        while not self.stopping:
+            for sub in self.store.subs():
+                if sub["enabled"] and self.due(sub, datetime.now().astimezone()):
+                    try:
+                        self.check(sub["id"])
+                    except CatalogError as err:
+                        log.warning("%s : %s", sub["name"], err)
+                    except Exception:
+                        log.exception("Vérification de %s", sub["name"])
+                        self.store.sub_set(sub["id"], message="Erreur inattendue, voir le journal")
+            time.sleep(20)
+
+    # Téléchargements
+    def pick(self, now=None):
+        now = now or datetime.now()
+        open_ = in_window(self.store.settings()["window"], now)
+        rows = self.store.rows("SELECT * FROM episodes WHERE status='attente' AND next_try<=? AND (urgent=1 OR ?) "
+                               "ORDER BY urgent DESC, day IS NULL, day, episode, id LIMIT 1", now.timestamp(), int(open_))
+        return rows[0] if rows else None
+
+    def _download(self):
+        while not self.stopping:
+            row = self.pick()
+            if not row:
+                self.wake.wait(20)
+                self.wake.clear()
+                continue
+            try:
+                self.fetch(row)
+            except Exception as err:
+                log.exception("Téléchargement %s", row["id"])
+                self.fail(row, f"Erreur inattendue : {type(err).__name__}")
+
+    def fail(self, row, message, final=False):
+        tries = row["tries"] + 1
+        again = not final and tries < TRIES
+        self.store.ep_set(row["id"], status="attente" if again else "erreur", tries=tries, message=message,
+                          next_try=time.time() + 3600 * tries if again else 0)
+
+    def cancel(self, ep_id):
+        with self.store.lock:
+            row = self.store.episode(ep_id)
+            if row and row["status"] in ("attente", "encours", "erreur"):
+                self.store.ep_set(ep_id, status="annule", message="")
+        current, process = self.current, self.process
+        if current and current["id"] == ep_id and process:
+            process.terminate()
+
+    def fetch(self, row):
+        item, settings = json.loads(row["data"]), self.store.settings()
+        try:
+            base = self.folder(row["folder"] or settings["folder"])
+        except CatalogError as err:
+            return self.fail(row, str(err), final=True)
+        if not base.is_dir():
+            return self.fail(row, "Dossier introuvable : le partage du NAS est-il monté ?")
+        if shutil.disk_usage(base).free < settings["min_free_gb"] * 1e9:
+            return self.fail(row, f"Moins de {settings['min_free_gb']} Go libres dans le dossier")
+        try:
+            url = self.catalog.address(item)
+        except CatalogError as err:
+            return self.fail(row, str(err))
+        # À côté de la destination : la carte SD n'est pas sollicitée et le déplacement final est immédiat.
+        work = base / ".nidoreplay" / str(row["id"])
+        try:
+            work.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            return self.fail(row, "Écriture refusée dans le dossier")
+        high = settings["height"]
+        args = [*self.command, "--ignore-config", "--no-playlist", "--newline", "--no-colors", "--write-info-json", "--no-mtime",
+                "-f", f"bv*[height<=?{high}]+ba/b[height<=?{high}]/b", "--merge-output-format", "mp4", "--concurrent-fragments", "3",
+                "--retries", "5", "--fragment-retries", "10", "-P", str(work), "-o", "video.%(ext)s", "--progress-template",
+                "download:@@%(progress.downloaded_bytes)s|%(progress.total_bytes,progress.total_bytes_estimate)s|%(progress.speed)s"]
+        if settings["subtitles"]:
+            args += ["--write-subs", "--sub-langs", "fr.*", "--convert-subs", "srt"]
+        with self.tool_lock:
+            with self.store.lock:
+                fresh = self.store.episode(row["id"])
+                if not fresh or fresh["status"] != "attente":
+                    return None
+                self.store.ep_set(row["id"], status="encours", message="")
+            self.current = {"id": row["id"], "percent": None, "speed": None}
+            self.process = subprocess.Popen([*args, "--", url], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
+                                            env=self.env(), stdin=subprocess.DEVNULL)
+        tail = deque(maxlen=30)
+        try:
+            for line in self.process.stdout:
+                self._line(line.strip(), tail)
+            code = self.process.wait()
+        finally:
+            self.process, self.current = None, None
+        now = self.store.episode(row["id"])
+        if not now or now["status"] != "encours":  # annulé pendant le téléchargement
+            shutil.rmtree(work, ignore_errors=True)
+            return None
+        text = "\n".join(tail)
+        if code:
+            if self.stopping:
+                return None
+            if "DRM" in text:
+                shutil.rmtree(work, ignore_errors=True)
+                return self.store.ep_set(row["id"], status="drm", message="Replay protégé par DRM : téléchargement impossible")
+            log.warning("yt-dlp, épisode %s : %s", row["id"], text[-1500:])
+            errors = [x for x in tail if x.startswith("ERROR:")]
+            return self.fail(row, re.sub(r"^ERROR:\s*(\[[^\]]+\]\s*)?", "", errors[-1])[:300] if errors else "yt-dlp a échoué, voir le journal")
+        return self._store(row, item, base, work)
+
+    def _line(self, line, tail):
+        if not line.startswith("@@"):
+            if line:
+                tail.append(line)
+            return
+        done, total, speed = ([*line[2:].split("|"), "", ""])[:3]
+
+        def number(x):
+            try:
+                return float(x)
+            except ValueError:
+                return None
+        done, total = number(done), number(total)
+        if self.current is not None:
+            self.current.update(percent=min(100, round(100 * done / total)) if done and total else None, speed=number(speed))
+
+    def _store(self, row, item, base, work):
+        files = [f for f in work.iterdir() if f.suffix in VIDEO]
+        if not files:
+            return self.fail(row, "Aucun fichier vidéo produit")
+        media = max(files, key=lambda f: f.stat().st_size)
+        info = {}
+        try:
+            info = json.loads((work / "video.info.json").read_text())
+        except (OSError, ValueError):
+            pass
+        season, episode = row["season"] or info.get("season_number"), row["episode"] or info.get("episode_number")
+        day = row["day"]
+        if not day and re.fullmatch(r"\d{8}", str(info.get("upload_date") or "")):
+            day = f"{info['upload_date'][:4]}-{info['upload_date'][4:6]}-{info['upload_date'][6:]}"
+        target = base / plex_path(row["series"] or item["program"] or info.get("series"), season, episode, day, numbering(item["title"])[2])
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            final, n = target.with_name(target.name + media.suffix), 2
+            while final.exists():
+                final, n = target.with_name(f"{target.name} ({n}){media.suffix}"), n + 1
+            for sub in work.glob("video.*.srt"):
+                shutil.move(sub, final.with_name(f"{final.name[:-len(media.suffix)]}.fr.srt"))
+            size = media.stat().st_size
+            shutil.move(media, final)
+        except OSError as err:
+            log.warning("Rangement : %s", err)
+            return self.fail(row, "Impossible de ranger le fichier dans le dossier")
+        shutil.rmtree(work, ignore_errors=True)
+        try:
+            work.parent.rmdir()
+        except OSError:
+            pass
+        self.store.ep_set(row["id"], status="fait", file=str(final), size=size, message="", season=season, episode=episode, day=day)
+        log.info("Téléchargé : %s", final)
+        return None

@@ -1,0 +1,429 @@
+"""Serveur web : API JSON et page unique."""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import logging
+import os
+import re
+import secrets
+import shutil
+import time
+from contextlib import asynccontextmanager
+from datetime import datetime
+from pathlib import Path
+from typing import Annotated, Literal
+
+from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.responses import FileResponse, JSONResponse
+from pydantic import BaseModel, Field, StringConstraints
+
+from . import VERSION
+from .catalog import CHANNELS, Catalog, CatalogError, channel_support, norm
+from .engine import Engine, next_due, plex_path, safe
+from .store import Store
+
+logging.basicConfig(level=os.environ.get("LOG_LEVEL", "info").upper(), format="%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%S")
+logging.getLogger("httpx").setLevel(logging.WARNING)
+
+DATA = Path(os.environ.get("NIDOREPLAY_DATA", "/data"))
+ROOTS = [r for r in os.environ.get("NIDOREPLAY_ROOTS", "/media:/share").split(":") if r]
+WEB = Path(__file__).parent / "web"
+INGRESS_PEER = "172.30.32.2"
+ADDON = bool(os.environ.get("SUPERVISOR_TOKEN"))
+PASSWORD = os.environ.get("NIDOREPLAY_PASSWORD", "")
+
+store: Store
+engine: Engine
+catalog: Catalog
+_failures: list[float] = []
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    global store, engine, catalog
+    DATA.mkdir(parents=True, exist_ok=True)
+    store = Store(str(DATA / "nidoreplay.db"))
+    if not store.get("cookie_key"):
+        store.set("cookie_key", secrets.token_hex(32))
+    catalog = Catalog()
+    engine = Engine(store, catalog, DATA, ROOTS)
+    catalog.sources["arte"].playlist = engine.playlist
+    if os.environ.get("NIDOREPLAY_NO_WORKER") != "1":
+        engine.start()
+    if not ADDON and not PASSWORD:
+        logging.warning("NIDOREPLAY_PASSWORD n'est pas défini : l'accès est refusé.")
+    yield
+    engine.stop()
+
+
+app = FastAPI(title="NidoReplay", version=VERSION, lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+
+
+def _cookie() -> str:
+    return hmac.new(bytes.fromhex(store.get("cookie_key")), hashlib.sha256(PASSWORD.encode()).digest(), hashlib.sha256).hexdigest()
+
+
+def _allowed(request: Request) -> bool:
+    if ADDON:  # seul le proxy Ingress, déjà authentifié par Home Assistant, est accepté
+        return bool(request.client) and request.client.host == INGRESS_PEER
+    return bool(PASSWORD) and hmac.compare_digest(request.cookies.get("nidoreplay", ""), _cookie())
+
+
+@app.middleware("http")
+async def guard(request: Request, call_next):
+    public = not ADDON and request.url.path in ("/", "/api/login", "/api/health")
+    if not public and not _allowed(request):
+        return JSONResponse({"detail": "Connexion nécessaire"}, 403 if ADDON else 401)
+    # Un formulaire d'un autre site ne peut pas ajouter cet en-tête.
+    if request.method != "GET" and request.headers.get("x-nidoreplay") != "1":
+        return JSONResponse({"detail": "Requête refusée"}, 403)
+    response = await call_next(request)
+    response.headers.update({
+        "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Cache-Control": "no-store",
+        "Content-Security-Policy": "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; "
+                                   "connect-src 'self'; img-src 'self' data: https:; base-uri 'none'; form-action 'none'"})
+    if not ADDON:
+        response.headers["X-Frame-Options"] = "DENY"
+    return response
+
+
+@app.exception_handler(CatalogError)
+async def catalog_error(_request, err):
+    return JSONResponse({"detail": str(err)}, 400)
+
+
+@app.get("/")
+def index():
+    return FileResponse(WEB / "index.html", media_type="text/html")
+
+
+@app.get("/api/health")
+def health():
+    return {"ok": True, "version": VERSION}
+
+
+class Login(BaseModel):
+    password: str = Field(max_length=500)
+
+
+@app.post("/api/login")
+def login(body: Login, request: Request, response: Response):
+    if ADDON:
+        return {"ok": True}
+    _failures[:] = [t for t in _failures if time.time() - t < 300]
+    if len(_failures) >= 10:
+        raise HTTPException(429, "Trop d'essais, réessayez dans quelques minutes")
+    if not PASSWORD:
+        raise HTTPException(403, "Aucun mot de passe défini sur le serveur (NIDOREPLAY_PASSWORD)")
+    if not hmac.compare_digest(body.password.encode(), PASSWORD.encode()):
+        _failures.append(time.time())
+        raise HTTPException(401, "Mot de passe incorrect")
+    secure = request.headers.get("x-forwarded-proto", request.url.scheme) == "https"
+    response.set_cookie("nidoreplay", _cookie(), httponly=True, samesite="strict", secure=secure, max_age=90 * 86400)
+    return {"ok": True}
+
+
+# --- Modèles ------------------------------------------------------------------
+Clock = Annotated[str, StringConstraints(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")]
+Word = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+
+
+class Sub(BaseModel):
+    name: str = Field(min_length=1, max_length=150)
+    kind: Literal["program", "search"]
+    source: Literal["francetv", "arte", "all"]
+    ref: str = Field(min_length=1, max_length=200)
+    image: str | None = Field(None, max_length=1000, pattern=r"^https://")
+    include: list[Word] = Field([], max_length=20)
+    exclude: list[Word] = Field([], max_length=20)
+    min_minutes: int = Field(0, ge=0, le=600)
+    pick: Literal["new", "all", "last"] = "new"
+    last: int = Field(5, ge=1, le=100)
+    folder: str = Field("", max_length=500)
+    times: list[Clock] = Field([], max_length=12)
+    days: list[Annotated[int, Field(ge=0, le=6)]] = Field([], max_length=7)
+
+
+class Settings(BaseModel):
+    times: list[Clock] = Field(min_length=1, max_length=12)
+    window: tuple[Clock | Literal[""], Clock | Literal[""]]
+    folder: str = Field(max_length=500)
+    height: Literal[540, 720, 1080, 2160]
+    subtitles: bool
+    min_free_gb: int = Field(ge=0, le=1000)
+
+
+class Video(BaseModel):
+    source: Literal["francetv", "arte"]
+    id: str = Field(pattern=r"^[\w-]{1,80}$")
+    url: str = Field("", max_length=200, pattern=r"^(|francetv:[\w-]+|https://www\.(france|arte)\.tv/[\w./-]+)$")
+    title: str = Field(max_length=400)
+    program: str = Field("", max_length=300)
+    season: int | None = None
+    episode: int | None = None
+    day: str | None = Field(None, pattern=r"^\d{4}-\d\d-\d\d$")
+    duration: int | None = None
+    image: str | None = Field(None, max_length=1000)
+    summary: str = Field("", max_length=1000)
+
+
+class Order(BaseModel):
+    video: Video
+    folder: str = Field("", max_length=500)
+
+
+class NewFolder(BaseModel):
+    parent: str = Field(max_length=500)
+    name: str = Field(min_length=1, max_length=100)
+
+
+class Enabled(BaseModel):
+    enabled: bool
+
+
+# --- État -----------------------------------------------------------------------
+@app.get("/api/state")
+def state():
+    now, settings = datetime.now().astimezone(), store.settings()
+    counts = {}
+    for r in store.rows("SELECT sub_id, status, COUNT(*) n FROM episodes GROUP BY sub_id, status"):
+        counts.setdefault(r["sub_id"], {})[r["status"]] = r["n"]
+    subs = store.subs()
+    for s in subs:
+        due = next_due(s["times"] or settings["times"], s["days"], now) if s["enabled"] else None
+        s |= {"counts": counts.get(s["id"], {}), "next": due.timestamp() if due else None}
+    episodes = store.rows("""SELECT id, sub_id, data, series, season, episode, day, status, urgent, message, file, size, next_try, updated FROM episodes
+                             WHERE status != 'ignore' ORDER BY CASE status WHEN 'encours' THEN 0 WHEN 'attente' THEN 1 ELSE 2 END,
+                             CASE status WHEN 'attente' THEN -urgent ELSE -updated END, day LIMIT 200""")
+    for e in episodes:
+        item = json.loads(e.pop("data"))
+        e |= {"title": item["title"], "program": item["program"], "image": item["image"], "duration": item["duration"],
+              "gone": e["status"] == "fait" and not Path(e["file"]).exists()}
+    return {"version": VERSION, "subs": subs, "episodes": episodes, "current": engine.current, "checking": engine.checking, "settings": settings,
+            "channels": CHANNELS, "ready": bool(settings["folder"])}
+
+
+# --- Catalogue ------------------------------------------------------------------
+@app.get("/api/channels/{cid}/programs")
+def programs(cid: str):
+    return {"items": catalog.programs(cid)}
+
+
+@app.get("/api/channels/{cid}/latest")
+def latest(cid: str):
+    return {"items": _mark(catalog.latest(cid))}
+
+
+@app.get("/api/search")
+def search(q: str):
+    q = q.strip()
+    if len(q) < 2 or len(q) > 100:
+        raise HTTPException(400, "Tapez au moins deux lettres")
+    items, errors = catalog.search(q)
+    return {"items": _mark(items), "errors": errors}
+
+
+@app.get("/api/programs/{source}/{ref}")
+def program_episodes(source: Literal["francetv", "arte"], ref: str):
+    return {"items": _mark(catalog.episodes(source, ref))}
+
+
+def _mark(items):
+    known = {(r["source"], r["video_id"]): r["status"] for r in store.rows("SELECT source, video_id, status FROM episodes")}
+    return [i | {"status": known.get((i["source"], i["id"]))} if i["kind"] == "video" else i for i in items]
+
+
+@app.get("/api/guide")
+def guide(start: int, stop: int, refresh: bool = False):
+    at = store.get("guide_at", 0)
+    error = ""
+    if refresh or time.time() - at > 20 * 3600:
+        try:
+            store.save_guide(catalog.guide())
+            at = store.get("guide_at")
+        except CatalogError as err:
+            if not at:
+                raise
+            error = str(err)
+    if not 0 < stop - start <= 2 * 86400:
+        raise HTTPException(400, "Période invalide")
+    rows = store.rows("SELECT * FROM guide WHERE stop>? AND start<? ORDER BY rank, start", start, stop)
+    support = {}
+    for r in rows:
+        r["support"] = support.setdefault(r["channel"], channel_support(r["channel"]))
+    return {"items": rows, "at": at, "error": error}
+
+
+# --- Abonnements ----------------------------------------------------------------
+def _sub(body: Sub):
+    data = body.model_dump()
+    if data["kind"] == "program" and data["source"] == "all":
+        raise HTTPException(400, "Source inconnue")
+    if data["kind"] == "search" and not norm(data["ref"]):
+        raise HTTPException(400, "Recherche vide")
+    if data["folder"]:
+        data["folder"] = str(engine.folder(data["folder"]))
+    elif not store.settings()["folder"]:
+        raise HTTPException(400, "Choisissez un dossier de destination")
+    return data | {"times": sorted(set(data["times"])), "days": sorted(set(data["days"]))}
+
+
+def _known(sub_id):
+    found = store.subs(sub_id)
+    if not found:
+        raise HTTPException(404, "Abonnement introuvable")
+    return found[0]
+
+
+@app.post("/api/subs/preview")
+def preview(body: Sub):
+    data = body.model_dump()
+    rows = engine.preview(data)
+    folder = data["folder"] or store.settings()["folder"]
+    sample = next((i for i, kept, _ in rows if kept), None)
+    path = plex_path(data["name"], sample["season"], sample["episode"], sample["day"], sample["title"]) if sample else None
+    return {"items": [i | {"kept": k, "first": f} for i, k, f in rows[:200]], "total": len(rows), "kept": sum(k for _, k, _ in rows),
+            "first": sum(f for *_, f in rows), "path": f"{folder}/{path}.mp4" if path and folder else ""}
+
+
+@app.post("/api/subs")
+def add_sub(body: Sub):
+    data = _sub(body)
+    if any((s["kind"], s["source"], s["ref"]) == (data["kind"], data["source"], data["ref"]) for s in store.subs()):
+        raise HTTPException(409, "Vous suivez déjà ce programme")
+    sub_id = store.save_sub(data)
+    try:
+        added = engine.check(sub_id)
+    except CatalogError as err:  # l'abonnement reste : nouvel essai planifié
+        return {"id": sub_id, "added": 0, "error": str(err)}
+    return {"id": sub_id, "added": added}
+
+
+@app.put("/api/subs/{sub_id}")
+def edit_sub(sub_id: int, body: Sub):
+    _known(sub_id)
+    data = _sub(body)
+    store.save_sub(data, sub_id)
+    store.run("UPDATE episodes SET folder=?, series=? WHERE sub_id=? AND status IN ('attente','ignore','erreur')", data["folder"], data["name"], sub_id)
+    return {"id": sub_id}
+
+
+@app.post("/api/subs/{sub_id}/enabled")
+def enable_sub(sub_id: int, body: Enabled):
+    _known(sub_id)
+    store.sub_set(sub_id, enabled=int(body.enabled))
+    return {"ok": True}
+
+
+@app.post("/api/subs/{sub_id}/check")
+def check_sub(sub_id: int):
+    _known(sub_id)
+    return {"added": engine.check(sub_id)}
+
+
+@app.get("/api/subs/{sub_id}/episodes")
+def sub_episodes(sub_id: int):
+    _known(sub_id)
+    rows = store.rows("SELECT id, data, season, episode, day, status, message FROM episodes WHERE sub_id=? "
+                      "ORDER BY day DESC, season DESC, episode DESC, id DESC LIMIT 500", sub_id)
+    return {"items": [r | {"title": json.loads(r.pop("data"))["title"]} for r in rows]}
+
+
+@app.delete("/api/subs/{sub_id}")
+def delete_sub(sub_id: int):
+    _known(sub_id)
+    for r in store.rows("SELECT id FROM episodes WHERE sub_id=? AND status IN ('attente','encours')", sub_id):
+        engine.cancel(r["id"])
+    # Les épisodes seulement vus passer sont oubliés ; les fichiers téléchargés restent.
+    store.run("DELETE FROM episodes WHERE sub_id=? AND status IN ('ignore','annule')", sub_id)
+    store.run("DELETE FROM subs WHERE id=?", sub_id)
+    return {"ok": True}
+
+
+# --- Téléchargements --------------------------------------------------------------
+@app.post("/api/episodes")
+def order(body: Order):
+    """Téléchargement d'une vidéo choisie dans le catalogue, tout de suite."""
+    folder = str(engine.folder(body.folder)) if body.folder else ""
+    if not folder and not store.settings()["folder"]:
+        raise HTTPException(400, "Choisissez d'abord un dossier de destination dans les réglages")
+    item = body.video.model_dump()
+    if not store.add_episode(item, "attente", folder=folder, series=item["program"], urgent=True):
+        row = store.rows("SELECT id FROM episodes WHERE source=? AND video_id=?", item["source"], item["id"])[0]
+        return retry(row["id"])
+    engine.wake.set()
+    return {"ok": True}
+
+
+@app.post("/api/episodes/{ep_id}/retry")
+def retry(ep_id: int):
+    row = store.episode(ep_id)
+    if not row:
+        raise HTTPException(404, "Épisode introuvable")
+    if row["status"] == "encours":
+        raise HTTPException(409, "Déjà en cours")
+    store.ep_set(ep_id, status="attente", urgent=1, tries=0, next_try=0, message="")
+    engine.wake.set()
+    return {"ok": True}
+
+
+@app.post("/api/episodes/{ep_id}/cancel")
+def cancel(ep_id: int):
+    engine.cancel(ep_id)
+    return {"ok": True}
+
+
+# --- Dossiers et réglages -----------------------------------------------------------
+@app.get("/api/folders")
+def folders(path: str = ""):
+    if not path:
+        return {"path": "", "parent": None, "folders": [{"name": str(r), "path": str(r)} for r in engine.roots if r.is_dir()], "free": None}
+    p = engine.folder(path)
+    if not p.is_dir():
+        raise HTTPException(404, "Dossier introuvable")
+    try:
+        names = sorted((d.name for d in p.iterdir() if d.is_dir() and not d.name.startswith((".", "@", "#"))), key=norm)[:1000]
+    except OSError as err:
+        raise HTTPException(400, "Dossier illisible") from err
+    top = any(p == r.resolve() for r in engine.roots)
+    return {"path": str(p), "parent": "" if top else str(p.parent), "folders": [{"name": n, "path": str(p / n)} for n in names],
+            "free": shutil.disk_usage(p).free, "writable": os.access(p, os.W_OK)}
+
+
+@app.post("/api/folders")
+def new_folder(body: NewFolder):
+    if re.search(r'[/\\\x00]', body.name):
+        raise HTTPException(400, "Nom de dossier invalide")
+    p = engine.folder(body.parent) / safe(body.name)
+    try:
+        p.mkdir(exist_ok=True)
+    except OSError as err:
+        raise HTTPException(400, "Création refusée dans ce dossier") from err
+    return {"path": str(p)}
+
+
+@app.put("/api/settings")
+def save_settings(body: Settings):
+    data = body.model_dump()
+    if data["folder"]:
+        folder = engine.folder(data["folder"])
+        if not folder.is_dir():
+            raise HTTPException(400, "Dossier introuvable")
+        data["folder"] = str(folder)
+    data["times"] = sorted(set(data["times"]))
+    store.set("settings", data)
+    engine.wake.set()
+    return {"ok": True}
+
+
+@app.get("/api/tool")
+def tool():
+    return {"version": engine.version()}
+
+
+@app.post("/api/tool/update")
+def update_tool():
+    return {"version": engine.update_tool()}

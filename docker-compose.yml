@@ -1,0 +1,15 @@
+# Installation sans Home Assistant. Lancer avec : docker compose up -d --build
+services:
+  nidoreplay:
+    build: .
+    container_name: nidoreplay
+    restart: unless-stopped
+    environment:
+      # Obligatoire hors Home Assistant : sans mot de passe, l'accès est refusé.
+      NIDOREPLAY_PASSWORD: ${NIDOREPLAY_PASSWORD:?définissez NIDOREPLAY_PASSWORD dans un fichier .env}
+      TZ: Europe/Paris
+    ports:
+      - "8099:8099"
+    volumes:
+      - ./data:/data
+      - ${MEDIA:-./media}:/media

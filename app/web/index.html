@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NidoReplay</title>
+<style>
+:root { --bg:#f4f4f7; --card:#fff; --text:#1b1c26; --muted:#62647a; --line:#dfe0e9; --accent:#3f3fae; --on:#fff; --soft:#e9e9f8; --chip:#ededf3;
+  --warn:#8a5200; --warnbg:#fdf0d8; --err:#b3261e; --errbg:#fbe5e3; --ok:#0c6b48; --okbg:#e0f2ea; font-size:15px; color-scheme:light dark; }
+@media (prefers-color-scheme:dark) { :root { --bg:#12131a; --card:#1b1d27; --text:#e6e7f0; --muted:#9c9fb5; --line:#2f3240; --accent:#a3a5ff; --on:#14153a;
+  --soft:#282a4a; --chip:#282b38; --warn:#ebb860; --warnbg:#35290f; --err:#ff8f86; --errbg:#3b1c1a; --ok:#6fd3a8; --okbg:#16322a; } }
+* { box-sizing:border-box; } [hidden] { display:none !important; }
+body { margin:0; background:var(--bg); color:var(--text); font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; line-height:1.45; }
+button,input,select { font:inherit; color:inherit; }
+h1 { font-size:1.2rem; margin:0; } h2 { font-size:1.1rem; margin:0; } h3 { font-size:1rem; margin:0; overflow-wrap:anywhere; }
+main { max-width:1180px; margin:0 auto; padding:16px 16px 70px; }
+.top { display:flex; align-items:baseline; gap:10px; margin-bottom:10px; } .top small,.muted { color:var(--muted); } .small { font-size:.87rem; }
+nav { display:flex; gap:2px; border-bottom:1px solid var(--line); margin-bottom:18px; overflow-x:auto; }
+nav button { border:0; background:none; padding:10px 13px; min-height:44px; color:var(--muted); font-weight:600; cursor:pointer; border-bottom:2px solid transparent; white-space:nowrap; }
+nav button[aria-selected=true] { color:var(--accent); border-color:var(--accent); }
+.btn { border:1px solid var(--line); background:var(--card); border-radius:8px; padding:7px 13px; min-height:38px; cursor:pointer; } .btn:hover { border-color:var(--accent); }
+.btn.primary { background:var(--accent); border-color:var(--accent); color:var(--on); font-weight:600; } .btn.danger { color:var(--err); } .btn:disabled { opacity:.55; cursor:default; }
+.btn[aria-pressed=true] { background:var(--soft); border-color:var(--accent); color:var(--accent); font-weight:600; }
+:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:13px 15px; margin-bottom:10px; }
+.row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; } .grow { flex:1; min-width:0; } .bar { margin-bottom:14px; }
+.item { display:flex; gap:14px; align-items:center; } .item img,.item .ph { width:112px; height:63px; object-fit:cover; border-radius:6px; background:var(--chip); flex:none; }
+.tag { font-size:.8rem; background:var(--chip); border-radius:6px; padding:2px 8px; white-space:nowrap; } .tag.warn { background:var(--warnbg); color:var(--warn); }
+.tag.err { background:var(--errbg); color:var(--err); } .tag.ok { background:var(--okbg); color:var(--ok); } .tag.on { background:var(--soft); color:var(--accent); }
+.note { background:var(--warnbg); color:var(--warn); border-radius:8px; padding:9px 12px; font-size:.92rem; margin:0 0 14px; } .note.err { background:var(--errbg); color:var(--err); }
+.empty { text-align:center; padding:44px 20px; color:var(--muted); } .empty h2 { color:var(--text); margin-bottom:6px; } .empty .btn { margin-top:14px; }
+.grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(190px,1fr)); gap:12px; }
+.tile { background:var(--card); border:1px solid var(--line); border-radius:10px; overflow:hidden; padding:0; text-align:left; cursor:pointer; display:flex; flex-direction:column; } .tile:hover { border-color:var(--accent); }
+.tile img,.tile .ph { width:100%; aspect-ratio:16/9; object-fit:cover; background:var(--chip); display:block; } .tile div.t { padding:9px 11px 11px; }
+input[type=text],input[type=search],input[type=number],input[type=password],input[type=time],select { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:8px 10px; min-height:40px; max-width:100%; }
+input.w,select.w { width:100%; } label.f,.f { display:block; font-weight:600; margin:16px 0 5px; } .help { color:var(--muted); font-size:.87rem; margin:4px 0 0; }
+.check { display:inline-flex; gap:7px; align-items:center; min-height:34px; cursor:pointer; } input[type=checkbox],input[type=radio] { width:18px; height:18px; accent-color:var(--accent); flex:none; }
+.chips { display:flex; flex-wrap:wrap; gap:6px; } .days button { min-width:44px; padding:6px 8px; }
+.gauge { height:6px; border-radius:3px; background:var(--line); overflow:hidden; margin-top:7px; } .gauge i { display:block; height:100%; background:var(--accent); transition:width .6s; }
+dialog { border:1px solid var(--line); border-radius:12px; background:var(--card); color:var(--text); width:min(700px,calc(100vw - 20px)); max-height:calc(100dvh - 30px); padding:0; overflow:auto; }
+dialog::backdrop { background:#0008; } .dlg { padding:18px 20px; } .foot { position:sticky; bottom:0; background:var(--card); border-top:1px solid var(--line); padding:12px 20px; display:flex; gap:8px; justify-content:flex-end; flex-wrap:wrap; }
+.list { list-style:none; margin:8px 0 0; padding:0; } .list li { display:flex; gap:10px; align-items:center; padding:8px 0; border-top:1px solid var(--line); } .list li.off { color:var(--muted); }
+.box { border:1px solid var(--line); border-radius:8px; padding:4px 12px 8px; margin-top:16px; }
+.path { font-family:ui-monospace,Consolas,monospace; font-size:.84rem; overflow-wrap:anywhere; }
+.chan { display:grid; grid-template-columns:128px 1fr; gap:10px; border-top:1px solid var(--line); padding:9px 0; } .chan > div:first-child { font-weight:600; } .chan .tag { display:inline-block; margin-top:3px; font-weight:400; }
+.progs { display:flex; gap:7px; overflow-x:auto; padding-bottom:4px; } .prog { flex:0 0 190px; text-align:left; border:1px solid var(--line); background:var(--card); border-radius:8px; padding:7px 10px; cursor:pointer; }
+.prog:hover { border-color:var(--accent); } .prog b { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .prog.now { border-color:var(--accent); background:var(--soft); }
+#toast { position:fixed; left:50%; bottom:24px; transform:translateX(-50%); background:var(--text); color:var(--bg); padding:10px 16px; border-radius:8px; z-index:30; max-width:calc(100vw - 32px); }
+.spin::before { content:""; display:inline-block; width:13px; height:13px; margin-right:7px; border:2px solid currentColor; border-top-color:transparent; border-radius:50%; vertical-align:-2px; animation:s .8s linear infinite; } @keyframes s { to { transform:rotate(360deg); } }
+@media (prefers-reduced-motion:reduce) { .spin::before { animation-duration:3s; } }
+@media (max-width:640px) { .item { flex-wrap:wrap; } .item img,.item .ph { width:84px; height:48px; } .item .grow { flex:1 1 180px; } .chan { grid-template-columns:1fr; gap:5px; } .grid { grid-template-columns:repeat(2,1fr); } }
+</style>
+</head>
+<body>
+<main>
+  <div class="top"><h1>NidoReplay</h1><small id="version"></small><small class="grow" id="busy" role="status"></small></div>
+  <nav role="tablist" id="tabs" hidden></nav>
+  <section id="view"><p class="muted spin">Chargement</p></section>
+</main>
+<dialog id="dlg"></dialog>
+<div id="toast" role="status" hidden></div>
+<script>
+"use strict";
+const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const TABS = { subs: "Abonnements", catalog: "Catalogue", guide: "Programme TV", queue: "Téléchargements", settings: "Réglages" };
+const DAYS = ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"];
+const STATUS = { attente: ["En attente", ""], encours: ["En cours", "on"], fait: ["Téléchargé", "ok"], erreur: ["Échec", "err"], drm: ["Protégé (DRM)", "warn"], ignore: ["Non retenu", ""], annule: ["Annulé", ""] };
+let S = null, tab = "subs", cat = { channel: "france-3", mode: "programs", items: null, filter: "", q: "" }, guide = { day: 0, part: 2 }, seq = 0;
+
+async function api(path, method = "GET", body) {
+  let r;
+  try { r = await fetch("api/" + path, { method, headers: { "x-nidoreplay": "1", ...(body ? { "content-type": "application/json" } : {}) }, body: body && JSON.stringify(body) }); }
+  catch { throw new Error("NidoReplay ne répond pas"); }
+  const data = await r.json().catch(() => ({}));
+  if (r.status === 401) { login(); throw new Error("Connexion nécessaire"); }
+  if (!r.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Valeur refusée, vérifiez les champs");
+  return data;
+}
+let toastTimer;
+function toast(text) { const t = $("#toast"); t.textContent = text; t.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => t.hidden = true, 5000); }
+async function busy(btn, work) { if (btn) { btn.disabled = true; btn.classList.add("spin"); } try { return await work(); } catch (e) { toast(e.message); } finally { if (btn) { btn.disabled = false; btn.classList.remove("spin"); } } }
+const when = t => { const d = new Date(t * 1000), n = new Date(), h = d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+  const gap = Math.round((new Date(d.toDateString()) - new Date(n.toDateString())) / 864e5);
+  return (gap === 0 ? "aujourd'hui" : gap === 1 ? "demain" : gap === -1 ? "hier" : d.toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short" })) + " à " + h; };
+const day = d => d ? new Date(d + "T12:00").toLocaleDateString("fr-FR", { day: "numeric", month: "short", year: "numeric" }) : "";
+const size = n => n > 1e9 ? (n / 1e9).toFixed(1).replace(".", ",") + " Go" : Math.round(n / 1e6) + " Mo";
+const num = v => v.episode ? `S${String(v.season || 1).padStart(2, "0")}E${String(v.episode).padStart(2, "0")}` : "";
+const meta = v => [num(v), day(v.day), v.duration ? Math.max(1, Math.round(v.duration / 60)) + " min" : ""].filter(Boolean).join(" · ");
+const pic = i => i && /^https:\/\//.test(i) ? `<img src="${esc(i)}" alt="" loading="lazy">` : `<div class="ph"></div>`;
+const tag = s => s ? `<span class="tag ${STATUS[s][1]}">${STATUS[s][0]}</span>` : "";
+const empty = (h, p, b = "") => `<div class="empty"><h2>${h}</h2><p>${p}</p>${b}</div>`;
+
+function login() {
+  $("#tabs").hidden = true; S = null;
+  $("#view").innerHTML = `<form class="card" style="max-width:380px;margin:40px auto"><label class="f" for="pw">Mot de passe</label><input class="w" id="pw" type="password" autocomplete="current-password"><p><button class="btn primary">Se connecter</button></p></form>`;
+  $("form").onsubmit = e => { e.preventDefault(); busy($("form .btn"), async () => { await api("login", "POST", { password: $("#pw").value }); await refresh(); show("subs"); }); };
+}
+async function refresh() {
+  S = await api("state");
+  $("#version").textContent = S.version; $("#tabs").hidden = false;
+  const wait = S.episodes.filter(e => e.status === "attente" || e.status === "encours").length;
+  $("#busy").textContent = S.checking ? `Vérification : ${S.checking}` : S.current ? `Téléchargement${S.current.percent != null ? " " + S.current.percent + " %" : ""}` : "";
+  $("#tabs").innerHTML = Object.entries(TABS).map(([k, v]) => `<button role="tab" data-tab="${k}" aria-selected="${k === tab}">${v}${k === "queue" && wait ? ` (${wait})` : ""}</button>`).join("");
+}
+$("#tabs").onclick = e => { const b = e.target.closest("[data-tab]"); if (b) busy(null, async () => { await refresh(); show(b.dataset.tab); }); };
+function show(t) { tab = t; seq++; $$("#tabs button").forEach(b => b.setAttribute("aria-selected", b.dataset.tab === t)); ({ subs, catalog, guide: guideView, queue, settings })[t](); }
+setInterval(async () => { if (!S || document.hidden || $("#dlg").open) return; try { await refresh(); if (tab === "queue") queue(); if (tab === "subs") subs(); } catch { $("#busy").textContent = S ? "NidoReplay ne répond pas" : ""; } }, 5000);
+
+// --- Abonnements ---
+function subs() {
+  const v = $("#view");
+  if (!S.ready) return void (v.innerHTML = empty("Où ranger les vidéos ?", "Choisissez d'abord le dossier de vos séries.", `<button class="btn primary" id="go">Ouvrir les réglages</button>`), $("#go").onclick = () => show("settings"));
+  if (!S.subs.length) return void (v.innerHTML = empty("Aucun abonnement", "Choisissez un programme dans le catalogue : ses nouveaux épisodes seront téléchargés tout seuls.", `<button class="btn primary" id="go">Parcourir le catalogue</button>`), $("#go").onclick = () => show("catalog"));
+  v.innerHTML = S.subs.map(s => `<article class="card item" data-id="${s.id}">${pic(s.image)}<div class="grow"><h3>${esc(s.name)}</h3>
+    <div class="muted small">${s.enabled ? s.next ? "Prochaine vérification " + when(s.next) : "" : "En pause"}${s.last_ok ? " · dernière " + when(s.last_ok) : ""}</div>
+    <div class="chips" style="margin-top:6px">${s.kind === "search" ? `<span class="tag">Recherche « ${esc(s.ref)} »</span>` : ""}${["fait", "attente", "encours", "erreur", "drm"].filter(k => s.counts[k]).map(k => `<span class="tag ${STATUS[k][1]}">${STATUS[k][0]} : ${s.counts[k]}</span>`).join("")}${s.message ? `<span class="tag warn" style="white-space:normal">${esc(s.message)}</span>` : ""}</div></div>
+    <div class="row"><button class="btn" data-a="check">Vérifier</button><button class="btn" data-a="eps">Épisodes</button><button class="btn" data-a="edit">Modifier</button><button class="btn" data-a="pause">${s.enabled ? "Pause" : "Reprendre"}</button></div></article>`).join("");
+  $$("[data-a]", v).forEach(b => b.onclick = () => { const s = S.subs.find(x => x.id == b.closest("[data-id]").dataset.id);
+    if (b.dataset.a === "edit") return subForm(s);
+    if (b.dataset.a === "eps") return subEpisodes(s, b);
+    busy(b, async () => { if (b.dataset.a === "check") { const r = await api(`subs/${s.id}/check`, "POST"); toast(r.added ? `${r.added} épisode(s) à télécharger` : "Aucun nouvel épisode"); } else await api(`subs/${s.id}/enabled`, "POST", { enabled: !s.enabled }); await refresh(); if (tab === "subs") subs(); }); });
+}
+const dlg = $("#dlg");
+function open(html) { dlg.innerHTML = html; $$("[data-close]", dlg).forEach(b => b.onclick = () => dlg.close()); if (!dlg.open) dlg.showModal(); dlg.scrollTop = 0; }
+function subEpisodes(s, btn) {
+  busy(btn, async () => { const { items } = await api(`subs/${s.id}/episodes`);
+    open(`<div class="dlg"><h2>${esc(s.name)}</h2><ul class="list">${items.map(e => `<li><div class="grow"><div>${esc(e.title)}</div><div class="muted small">${meta(e)}${e.message ? " · " + esc(e.message) : ""}</div></div>${tag(e.status)}${["ignore", "annule", "erreur", "fait"].includes(e.status) ? `<button class="btn" data-dl="${e.id}">${e.status === "fait" ? "Reprendre" : "Télécharger"}</button>` : ""}</li>`).join("") || `<li class="muted">Aucun épisode vu pour le moment</li>`}</ul></div><div class="foot"><button class="btn" data-close>Fermer</button></div>`);
+    $$("[data-dl]", dlg).forEach(b => b.onclick = () => busy(b, async () => { await api(`episodes/${b.dataset.dl}/retry`, "POST"); b.replaceWith(document.createRange().createContextualFragment(tag("attente"))); toast("Ajouté aux téléchargements"); })); });
+}
+function subForm(s) {
+  const isNew = !s.id, words = a => (a || []).join(", ");
+  let folder = s.folder || "", days = new Set(s.days || []);
+  open(`<form><div class="dlg"><h2>${isNew ? "Suivre ce programme" : "Modifier l'abonnement"}</h2>
+    <label class="f" for="f-name">Nom du dossier de la série</label><input class="w" id="f-name" type="text" required maxlength="150" value="${esc(s.name)}"><p class="help">Utilisez le titre connu de Plex pour qu'il trouve la fiche.</p>
+    <div class="f">Épisodes à prendre</div>
+    <div>${[["new", "Seulement les prochains"], ["last", "Les derniers en ligne, puis les prochains"], ["all", "Tous ceux en ligne, puis les prochains"]].map(([k, l]) => `<div><label class="check"><input type="radio" name="pick" value="${k}" ${(s.pick || "new") === k ? "checked" : ""} ${isNew ? "" : "disabled"}>${l}</label>${k === "last" ? ` <input type="number" id="f-last" aria-label="Nombre d'épisodes" min="1" max="100" value="${s.last || 5}" style="width:76px" ${isNew ? "" : "disabled"}>` : ""}</div>`).join("")}</div>
+    ${isNew ? "" : `<p class="help">Ce choix ne vaut qu'à la création. Pour un ancien épisode, passez par le bouton Épisodes.</p>`}
+    <label class="f" for="f-inc">Garder si le titre contient</label><input class="w" id="f-inc" type="text" placeholder="Vide : tout garder" value="${esc(words(s.include))}"><p class="help">Plusieurs mots ou expressions séparés par des virgules : un seul suffit.</p>
+    <label class="f" for="f-exc">Écarter si le titre contient</label><input class="w" id="f-exc" type="text" placeholder="Exemple : bonus, coulisses" value="${esc(words(s.exclude))}">
+    <label class="f" for="f-min">Durée minimale (minutes)</label><input id="f-min" type="number" min="0" max="600" value="${s.min_minutes || 0}" style="width:100px">
+    <div class="f">Dossier de destination</div><div class="row"><span class="path grow" id="f-folder"></span><button type="button" class="btn" id="f-pick">Choisir</button><button type="button" class="btn" id="f-reset">Par défaut</button></div>
+    <div class="f">Jours de vérification</div><div class="chips days">${DAYS.map((d, i) => `<button type="button" class="btn" data-day="${i}" aria-pressed="${days.has(i)}">${d}</button>`).join("")}</div><p class="help">Aucun jour choisi : tous les jours.</p>
+    <label class="f" for="f-times">Heures de vérification</label><input class="w" id="f-times" type="text" placeholder="Par défaut : ${esc(S.settings.times.join(", "))}" value="${esc((s.times || []).join(", "))}"><p class="help">Exemple : 21:30, 23:00</p>
+    <div class="box" id="f-prev"><p class="muted small">L'aperçu montre les épisodes en ligne et ceux qui seront pris.</p></div></div>
+    <div class="foot">${isNew ? "" : `<button type="button" class="btn danger" id="f-del" style="margin-right:auto">Supprimer</button>`}<button type="button" class="btn" data-close>Annuler</button><button type="button" class="btn" id="f-show">Aperçu</button><button class="btn primary">${isNew ? "Suivre" : "Enregistrer"}</button></div></form>`);
+  const label = () => $("#f-folder").textContent = folder || `${S.settings.folder || "aucun"} (par défaut)`; label();
+  const split = x => $(x).value.split(",").map(t => t.trim()).filter(Boolean);
+  const read = () => ({ name: $("#f-name").value.trim(), kind: s.kind || "program", source: s.source, ref: s.ref, image: /^https:/.test(s.image || "") ? s.image : null, include: split("#f-inc"), exclude: split("#f-exc"), min_minutes: +$("#f-min").value || 0,
+    pick: $("[name=pick]:checked").value, last: +$("#f-last").value || 5, folder, days: [...days], times: split("#f-times").map(t => t.replace(/h/i, ":").replace(/^(\d):/, "0$1:").replace(/:$/, ":00")) });
+  const box = $("#f-prev");
+  const preview = b => busy(b, async () => { const r = await api("subs/preview", "POST", read()), pick = read().pick;
+    box.innerHTML = `<p><b>${r.total}</b> épisode(s) en ligne, <b>${r.kept}</b> selon vos critères${isNew ? `, <b>${r.first}</b> à télécharger tout de suite` : ""}.</p>${r.path ? `<p class="path muted">${esc(r.path)}</p>` : ""}<ul class="list">${r.items.slice(0, 40).map(i => `<li class="${i.kept ? "" : "off"}"><div class="grow">${esc(i.title)}<div class="muted small">${meta(i)}</div></div>${!i.kept ? `<span class="tag">Écarté</span>` : isNew && i.first ? `<span class="tag ok">À prendre</span>` : isNew && pick !== "all" ? `<span class="tag">Déjà en ligne</span>` : ""}</li>`).join("")}</ul>`; });
+  $("#f-show").onclick = e => preview(e.target);
+  $("#f-reset").onclick = () => { folder = ""; label(); };
+  $("#f-pick").onclick = () => pickFolder(box, folder || S.settings.folder, p => { folder = p; label(); });
+  $$("[data-day]", dlg).forEach(b => b.onclick = () => { const d = +b.dataset.day; days.has(d) ? days.delete(d) : days.add(d); b.setAttribute("aria-pressed", days.has(d)); });
+  if (!isNew) $("#f-del").onclick = e => { const b = e.target; if (b.dataset.sure) busy(b, async () => { await api(`subs/${s.id}`, "DELETE"); dlg.close(); await refresh(); subs(); toast("Abonnement supprimé, les fichiers sont conservés"); }); else { b.dataset.sure = 1; b.textContent = "Confirmer la suppression"; } };
+  $("form", dlg).onsubmit = e => { e.preventDefault(); busy($(".primary", dlg), async () => { const r = await api(isNew ? "subs" : `subs/${s.id}`, isNew ? "POST" : "PUT", read()); dlg.close(); await refresh(); show("subs"); toast(r.error ? `Abonnement créé, mais : ${r.error}` : isNew ? r.added ? `Abonnement créé, ${r.added} épisode(s) à télécharger` : "Abonnement créé, les prochains épisodes seront pris" : "Enregistré"); }); };
+  if (isNew) preview($("#f-show"));
+}
+// Choix d'un dossier, affiché dans l'élément donné
+async function pickFolder(host, start, done) {
+  const go = async path => { const r = await api("folders?path=" + encodeURIComponent(path));
+    host.innerHTML = `<p class="row"><span class="path grow">${esc(r.path || "Emplacements disponibles")}</span>${r.free != null ? `<span class="muted small">${size(r.free)} libres</span>` : ""}</p>${r.writable === false ? `<p class="note err">Écriture refusée dans ce dossier.</p>` : ""}
+      <ul class="list" style="max-height:240px;overflow:auto">${r.parent != null ? `<li><button type="button" class="btn" data-p="${esc(r.parent)}">Dossier parent</button></li>` : ""}${r.folders.map(f => `<li><button type="button" class="btn grow" style="text-align:left" data-p="${esc(f.path)}">${esc(f.name)}</button></li>`).join("") || `<li class="muted">Aucun sous-dossier</li>`}</ul>
+      ${r.path ? `<div class="row" style="margin-top:10px"><input type="text" class="grow" placeholder="Nouveau dossier" aria-label="Nom du nouveau dossier" data-new><button type="button" class="btn" data-mk>Créer</button><button type="button" class="btn primary" data-ok>Choisir ce dossier</button></div>` : ""}`;
+    $$("[data-p]", host).forEach(b => b.onclick = () => busy(b, () => go(b.dataset.p)));
+    if (r.path) { $("[data-mk]", host).onclick = e => busy(e.target, async () => { const n = $("[data-new]", host).value.trim(); if (n) await go((await api("folders", "POST", { parent: r.path, name: n })).path); });
+      $("[data-ok]", host).onclick = () => { host.innerHTML = `<p class="small">Dossier choisi.</p>`; done(r.path); }; } };
+  host.scrollIntoView({ block: "nearest" });
+  try { await go(start || ""); } catch { try { await go(""); } catch (e) { toast(e.message); } }
+}
+
+// --- Catalogue ---
+function catalog() {
+  $("#view").innerHTML = `<form class="row bar" id="c-search"><input type="search" class="grow" placeholder="Chercher un programme sur France TV et Arte" aria-label="Chercher un programme" value="${esc(cat.q)}"><button class="btn">Chercher</button></form>
+    <div class="chips bar" id="c-chan">${S.channels.map(c => `<button class="btn" data-c="${c.id}" aria-pressed="${!cat.q && c.id === cat.channel}">${esc(c.name)}</button>`).join("")}</div>
+    <div class="row bar" id="c-mode" ${cat.q ? "hidden" : ""}><button class="btn" data-m="programs" aria-pressed="${cat.mode === "programs"}">Programmes</button><button class="btn" data-m="latest" aria-pressed="${cat.mode === "latest"}">Dernières vidéos</button><input type="search" id="c-filter" class="grow" placeholder="Filtrer la liste" aria-label="Filtrer la liste" value="${esc(cat.filter)}"></div><div id="c-list"></div>
+    <p class="muted small">TF1+ et M6+ (TF1, TMC, TFX, M6, W9, 6ter...) protègent leurs replays par DRM : ils ne peuvent pas être téléchargés et ne figurent pas dans le catalogue.</p>`;
+  $("#c-search").onsubmit = e => { e.preventDefault(); cat.q = $("#c-search input").value.trim(); cat.items = null; catalog(); };
+  $$("[data-c]").forEach(b => b.onclick = () => { cat = { ...cat, channel: b.dataset.c, q: "", filter: "", items: null }; catalog(); });
+  $$("[data-m]").forEach(b => b.onclick = () => { cat = { ...cat, mode: b.dataset.m, items: null }; catalog(); });
+  $("#c-filter").oninput = e => { cat.filter = e.target.value; tiles(); };
+  cat.items ? tiles() : loadCatalog();
+}
+async function loadCatalog() {
+  const mine = ++seq, list = $("#c-list"); list.innerHTML = `<p class="muted spin">Lecture du catalogue</p>`;
+  try { const r = await api(cat.q ? "search?q=" + encodeURIComponent(cat.q) : `channels/${cat.channel}/${cat.mode}`); if (mine !== seq) return; cat.items = r.items; if (r.errors?.length) toast(r.errors.join(" ; ")); tiles(); }
+  catch (e) { if (mine === seq) { list.innerHTML = `<div class="note err">${esc(e.message)}</div><button class="btn" id="again">Réessayer</button>`; $("#again").onclick = loadCatalog; } }
+}
+const plain = s => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+function tiles() {
+  const list = $("#c-list"), f = plain(cat.q ? "" : cat.filter), all = (cat.items || []).filter(i => plain(i.title + " " + (i.program || "")).includes(f)), shown = all.slice(0, 300);
+  list.innerHTML = (cat.q ? `<div class="row bar"><span class="grow muted">${all.length} résultat(s) pour « ${esc(cat.q)} »</span><button class="btn" id="c-follow">Suivre cette recherche</button></div>` : "") +
+    (shown.length ? `<div class="grid">${shown.map((i, n) => `<button class="tile" data-n="${n}">${pic(i.image)}<div class="t"><h3>${esc(i.kind === "video" && i.program ? i.program : i.title)}</h3><div class="muted small">${i.kind === "video" ? esc([i.program ? i.title : "", meta(i)].filter(Boolean).join(" · ")) : esc(i.subtitle || i.channel)}</div>${tag(i.status)}</div></button>`).join("")}</div>${all.length > 300 ? `<p class="muted">300 premiers sur ${all.length} : filtrez la liste.</p>` : ""}` : empty("Rien à afficher", "Essayez une autre chaîne ou un autre mot."));
+  $$("[data-n]", list).forEach(b => b.onclick = () => { const i = shown[b.dataset.n]; i.kind === "program" ? programDialog(i, b) : videoDialog(i); });
+  if (cat.q) $("#c-follow").onclick = () => S.ready ? subForm({ name: cat.q[0].toUpperCase() + cat.q.slice(1), kind: "search", source: "all", ref: cat.q }) : needFolder();
+}
+function needFolder() { dlg.close(); show("settings"); toast("Choisissez d'abord le dossier de vos séries"); }
+async function order(v, b) { if (!S.ready) return needFolder(); const { kind, type, status, ...rest } = v; await busy(b, async () => { await api("episodes", "POST", { video: rest }); v.status = "attente"; b.replaceWith(document.createRange().createContextualFragment(tag("attente"))); toast("Ajouté aux téléchargements"); }); }
+async function programDialog(p, btn) {
+  await busy(btn, async () => { const { items } = await api(`programs/${p.source}/${encodeURIComponent(p.ref)}`), sub = S.subs.find(s => s.source === p.source && s.ref === p.ref);
+    open(`<div class="dlg"><h2>${esc(p.title)}</h2><p class="muted">${esc(p.channel)} · ${items.length} vidéo(s) en ligne</p><ul class="list">${items.slice(0, 100).map((v, n) => `<li><div class="grow">${esc(v.title)} ${v.type && !["integrale", "unitaire"].includes(v.type) ? `<span class="tag">Extrait</span>` : ""}<div class="muted small">${meta(v)}</div></div>${v.status && v.status !== "ignore" ? tag(v.status) : `<button class="btn" data-v="${n}">Télécharger</button>`}</li>`).join("") || `<li class="muted">Aucune vidéo en ligne en ce moment. Vous pouvez tout de même suivre ce programme.</li>`}</ul></div>
+      <div class="foot"><button class="btn" data-close>Fermer</button><button class="btn primary" id="p-sub">${sub ? "Modifier l'abonnement" : "Suivre ce programme"}</button></div>`);
+    $$("[data-v]", dlg).forEach(b => b.onclick = () => order({ ...items[b.dataset.v], program: items[b.dataset.v].program || p.title }, b));
+    $("#p-sub").onclick = () => sub ? subForm(sub) : S.ready ? subForm({ name: p.title, kind: "program", source: p.source, ref: p.ref, image: p.image }) : needFolder(); });
+}
+function videoDialog(v) {
+  open(`<div class="dlg"><h2>${esc(v.program || v.title)}</h2>${v.program ? `<p>${esc(v.title)}</p>` : ""}<p class="muted">${meta(v)}</p><p>${esc(v.summary)}</p></div><div class="foot"><button class="btn" data-close>Fermer</button>${v.program ? `<button class="btn" id="v-find">Voir le programme</button>` : ""}${v.status && v.status !== "ignore" ? tag(v.status) : `<button class="btn primary" id="v-dl">Télécharger</button>`}</div>`);
+  if ($("#v-dl")) $("#v-dl").onclick = e => order(v, e.target);
+  if ($("#v-find")) $("#v-find").onclick = () => find(v.program);
+}
+function find(q) { dlg.close(); cat = { ...cat, q, items: null }; show("catalog"); }
+
+// --- Programme TV ---
+const PARTS = [["Matin", 6, 12], ["Après-midi", 12, 18], ["Soirée", 18, 24], ["Nuit", 24, 30]];
+async function guideView(refresh) {
+  const mine = ++seq, base = new Date(); base.setHours(0, 0, 0, 0);
+  const at = n => { const d = new Date(base); d.setDate(d.getDate() + n); return d; };
+  $("#view").innerHTML = `<div class="chips" style="margin-bottom:8px">${[-1, 0, 1, 2, 3, 4, 5, 6].map(n => `<button class="btn" data-d="${n}" aria-pressed="${n === guide.day}">${n === 0 ? "Aujourd'hui" : n === -1 ? "Hier" : n === 1 ? "Demain" : at(n).toLocaleDateString("fr-FR", { weekday: "short", day: "numeric" })}</button>`).join("")}</div><div class="chips bar">${PARTS.map(([l], n) => `<button class="btn" data-part="${n}" aria-pressed="${n === guide.part}">${l}</button>`).join("")}</div><div id="g"><p class="muted spin">Lecture du guide</p></div>`;
+  $$("[data-d]").forEach(b => b.onclick = () => { guide.day = +b.dataset.d; guideView(); });
+  $$("[data-part]").forEach(b => b.onclick = () => { guide.part = +b.dataset.part; guideView(); });
+  const d = at(guide.day), t = h => { const x = new Date(d); x.setHours(h); return Math.floor(x / 1000); }, [, a, z] = PARTS[guide.part];
+  try {
+    const r = await api(`guide?start=${t(a)}&stop=${t(z)}${refresh ? "&refresh=true" : ""}`); if (mine !== seq) return;
+    const by = new Map(); r.items.forEach(p => by.has(p.channel) ? by.get(p.channel).push(p) : by.set(p.channel, [p]));
+    const now = Date.now() / 1000, hm = x => new Date(x * 1000).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+    $("#g").innerHTML = (r.error ? `<div class="note">Guide non actualisé : ${esc(r.error)}</div>` : "") + ([...by].map(([c, ps]) => `<div class="chan"><div>${esc(c)}<br>${ps[0].support === "replay" ? `<span class="tag ok">Replay</span>` : ps[0].support === "drm" ? `<span class="tag">Protégé (DRM)</span>` : `<span class="tag">Guide seul</span>`}</div><div class="progs">${ps.map(p => `<button class="prog ${p.start <= now && p.stop > now ? "now" : ""}" data-g="${r.items.indexOf(p)}"><span class="muted small">${hm(p.start)}</span><b>${esc(p.title)}</b><span class="muted small">${esc(p.subtitle || p.category)}&nbsp;</span></button>`).join("")}</div></div>`).join("") || empty("Rien pour cette période", "Le guide couvre environ une semaine.")) + `<p class="muted small">Guide xmltvfr.fr, lu ${when(r.at)}. <button class="btn" id="g-new">Actualiser</button></p>`;
+    $("#g-new").onclick = () => guideView(true);
+    $$("[data-g]").forEach(b => b.onclick = () => { const p = r.items[b.dataset.g];
+      open(`<div class="dlg"><h2>${esc(p.title)}</h2><p class="muted">${esc(p.channel)} · ${when(p.start)} · ${Math.round((p.stop - p.start) / 60)} min${p.category ? " · " + esc(p.category) : ""}</p>${p.subtitle ? `<p><b>${esc(p.subtitle)}</b> ${esc(p.number)}</p>` : ""}<p>${esc(p.summary)}</p>${p.support === "drm" ? `<div class="note">Le replay de cette chaîne est protégé par DRM et ne peut pas être téléchargé.</div>` : p.support === "non" ? `<div class="note">Le replay de cette chaîne n'est pas encore lu par NidoReplay.</div>` : ""}</div><div class="foot"><button class="btn" data-close>Fermer</button>${p.support === "replay" ? `<button class="btn primary" id="g-find">Trouver en replay</button>` : ""}</div>`);
+      if ($("#g-find")) $("#g-find").onclick = () => find(p.title); });
+  } catch (e) { if (mine === seq) $("#g").innerHTML = `<div class="note err">${esc(e.message)}</div>`; }
+}
+
+// --- Téléchargements ---
+function queue() {
+  const v = $("#view"); if (!S.episodes.length) return void (v.innerHTML = empty("Aucun téléchargement", "Les épisodes de vos abonnements apparaîtront ici."));
+  const w = S.settings.window;
+  v.innerHTML = (w[0] && w[1] ? `<p class="muted small">Téléchargements automatiques entre ${esc(w[0])} et ${esc(w[1])}.</p>` : "") + S.episodes.map(e => { const c = S.current?.id === e.id ? S.current : null;
+    return `<article class="card item">${pic(e.image)}<div class="grow"><h3>${esc(e.series || e.program || e.title)}</h3><div>${esc(e.series || e.program ? e.title : "")}</div><div class="muted small">${meta(e)}${e.size ? " · " + size(e.size) : ""}</div>${e.message ? `<div class="small">${esc(e.message)}${e.status === "attente" && e.next_try > Date.now() / 1000 ? ", nouvel essai " + when(e.next_try) : ""}</div>` : ""}${e.file ? `<div class="path muted">${esc(e.file)}</div>` : ""}${c ? `<div class="gauge" role="progressbar" aria-label="Avancement" aria-valuenow="${c.percent ?? 0}"><i style="width:${c.percent ?? 3}%"></i></div><div class="muted small">${c.percent != null ? c.percent + " %" : "Préparation"}${c.speed ? " · " + size(c.speed) + "/s" : ""}</div>` : ""}</div>
+    ${e.gone ? `<span class="tag">Vu et supprimé</span>` : tag(e.status)}<div class="row">${["attente", "encours"].includes(e.status) ? `<button class="btn" data-a="cancel" data-id="${e.id}">Annuler</button>` : ""}${e.status === "attente" ? `<button class="btn" data-a="retry" data-id="${e.id}">Maintenant</button>` : ["erreur", "annule"].includes(e.status) || e.gone ? `<button class="btn" data-a="retry" data-id="${e.id}">Télécharger</button>` : ""}</div></article>`; }).join("");
+  $$("[data-a]", v).forEach(b => b.onclick = () => busy(b, async () => { await api(`episodes/${b.dataset.id}/${b.dataset.a}`, "POST"); await refresh(); queue(); }));
+}
+
+// --- Réglages ---
+function settings() {
+  const s = S.settings; let folder = s.folder;
+  $("#view").innerHTML = `<form class="card" style="max-width:720px"><div class="f" style="margin-top:0">Dossier des séries</div><div class="row"><span class="path grow" id="s-folder">${esc(folder || "Aucun dossier choisi")}</span><button type="button" class="btn" id="s-pick">Choisir</button></div><p class="help">Un partage du NAS s'ajoute dans Home Assistant : Paramètres, Système, Stockage, Ajouter un stockage réseau, usage « Média ».</p><div id="s-host"></div>
+    <label class="f" for="s-times">Heures de vérification des abonnements</label><input class="w" id="s-times" type="text" value="${esc(s.times.join(", "))}">
+    <div class="f">Plage de téléchargement</div><div class="row"><label class="row">de <input type="time" id="s-a" value="${esc(s.window[0])}"></label><label class="row">à <input type="time" id="s-b" value="${esc(s.window[1])}"></label></div><p class="help">Vide : à toute heure. Un téléchargement demandé à la main part tout de suite.</p>
+    <label class="f" for="s-h">Qualité maximale</label><select id="s-h">${[[540, "540p"], [720, "720p"], [1080, "1080p"], [2160, "2160p"]].map(([v, l]) => `<option value="${v}" ${v === s.height ? "selected" : ""}>${l}</option>`).join("")}</select>
+    <p><label class="check"><input type="checkbox" id="s-sub" ${s.subtitles ? "checked" : ""}>Télécharger les sous-titres français</label></p>
+    <label class="f" for="s-free">Espace libre à conserver (Go)</label><input id="s-free" type="number" min="0" max="1000" value="${s.min_free_gb}" style="width:110px"><p><button class="btn primary">Enregistrer</button></p></form>
+    <div class="card" style="max-width:720px"><h2>Suppression après lecture</h2><p>Plex s'en charge, série par série : ouvrez la série dans Plex, Modifier, Avancé, puis « Supprimer les épisodes après lecture ». Seules les lectures du compte administrateur comptent. Un épisode supprimé n'est pas téléchargé à nouveau.</p></div>
+    <div class="card row" style="max-width:720px"><div class="grow"><h2>yt-dlp</h2><div class="muted" id="tool">Version en cours de lecture</div></div><button class="btn" id="s-up">Mettre à jour</button><p class="help" style="flex-basis:100%">À essayer si les téléchargements échouent après un changement sur le site d'une chaîne.</p></div>`;
+  api("tool").then(r => $("#tool") && ($("#tool").textContent = r.version || "Introuvable")).catch(() => {});
+  $("#s-pick").onclick = () => pickFolder($("#s-host"), folder, p => { folder = p; $("#s-folder").textContent = p; });
+  $("#s-up").onclick = e => busy(e.target, async () => { const r = await api("tool/update", "POST"); $("#tool").textContent = r.version; toast("yt-dlp " + r.version); });
+  $("form").onsubmit = e => { e.preventDefault(); busy($("form .primary"), async () => { const a = $("#s-a").value, b = $("#s-b").value; if (!a !== !b) throw new Error("Indiquez les deux heures de la plage, ou aucune");
+    await api("settings", "PUT", { folder, times: $("#s-times").value.split(",").map(t => t.trim().replace(/h/i, ":").replace(/^(\d):/, "0$1:").replace(/:$/, ":00")).filter(Boolean), window: [a, b], height: +$("#s-h").value, subtitles: $("#s-sub").checked, min_free_gb: +$("#s-free").value || 0 }); await refresh(); toast("Réglages enregistrés"); }); };
+}
+refresh().then(() => show("subs")).catch(e => { if (S !== null || !$("form")) $("#view").innerHTML = `<div class="note err">${esc(e.message)}</div>`; });
+</script>
+</body>
+</html>

@@ -1,0 +1,167 @@
+import json
+import sys
+import threading
+import time
+from datetime import datetime, timedelta
+
+import pytest
+
+from app.catalog import CatalogError
+from app.engine import Engine, in_window, last_due, next_due, plex_path
+from app.store import SUB_DEFAULT
+from tests.conftest import ep
+
+FAKE = """
+import json, pathlib, sys, time
+a = sys.argv
+url, work = a[-1], pathlib.Path(a[a.index('-P') + 1])
+if 'uuid-2' in url:
+    print('ERROR: [francetv] uuid-2: This video is DRM protected'); sys.exit(1)
+if 'uuid-3' in url:
+    print('ERROR: [francetv] uuid-3: Unable to download JSON metadata: HTTP Error 500'); sys.exit(1)
+if 'uuid-4' in url:
+    print('@@10|100|5', flush=True); time.sleep(30)
+print('@@50|100|1000'); print('@@NA|NA|NA')
+(work / 'video.mp4').write_bytes(b'x' * 1000)
+(work / 'video.fr.srt').write_text('1')
+(work / 'video.info.json').write_text(json.dumps({'upload_date': '20261201'}))
+"""
+
+
+@pytest.fixture
+def engine(store, catalog, media, tmp_path):
+    fake = tmp_path / "fake.py"
+    fake.write_text(FAKE)
+    store.set("settings", {"folder": str(media / "Series"), "min_free_gb": 0})
+    return Engine(store, catalog, tmp_path, [str(media)], [sys.executable, str(fake)])
+
+
+def follow(store, **more):
+    return store.save_sub(SUB_DEFAULT | {"name": "Le Feuilleton", "ref": "france-3_le-feuilleton"} | more)
+
+
+def statuses(store, sub):
+    return {r["video_id"]: r["status"] for r in store.rows("SELECT * FROM episodes WHERE sub_id=?", sub)}
+
+
+def test_seulement_les_prochains(engine, store, site, catalog):
+    sub = follow(store)
+    assert engine.check(sub) == 0 and set(statuses(store, sub).values()) == {"ignore"}
+    site.episodes.append(ep(6))
+    catalog.http.cache.clear()
+    assert engine.check(sub) == 1 and statuses(store, sub)["9006"] == "attente"
+    assert engine.check(sub) == 0
+
+
+def test_derniers_et_criteres(engine, store):
+    sub = follow(store, pick="last", last=2, exclude=["titre 5"])
+    assert engine.check(sub) == 2
+    got = statuses(store, sub)
+    assert [k for k, v in got.items() if v == "attente"] == ["9004", "9003"]
+    assert "9050" not in got  # les extraits ne sont jamais pris
+
+
+def test_rediffusion_non_reprise(engine, store, site, catalog):
+    sub = follow(store, pick="all")
+    engine.check(sub)
+    site.episodes.append(ep(7, id=9999, episode_title="S3 E5 - Titre 5"))
+    catalog.http.cache.clear()
+    assert engine.check(sub) == 0 and statuses(store, sub)["9999"] == "ignore"
+
+
+def test_panne_puis_reprise(engine, store, site, catalog):
+    sub = follow(store, pick="all")
+    site.down = True
+    with pytest.raises(CatalogError):
+        engine.check(sub)
+    s = store.subs(sub)[0]
+    assert "503" in s["message"] and not s["last_ok"]
+    now = datetime.now().astimezone()
+    assert not engine.due(s, now) and engine.due(s, now + timedelta(minutes=31))
+    site.down = False
+    assert engine.check(sub) == 5  # le choix initial vaut encore
+
+
+def test_recherche_suivie(engine, store):
+    sub = follow(store, kind="search", source="all", ref="feuilleton", pick="all")
+    assert engine.check(sub) == 5  # les épisodes du programme trouvé, sans doublon ni extrait
+
+
+def order(store, n):
+    from app.catalog import Http, FranceTV
+    store.add_episode(FranceTV(Http()).item(ep(n)), "attente", series="Le Feuilleton", urgent=True)
+    return store.rows("SELECT * FROM episodes WHERE video_id=?", str(9000 + n))[0]
+
+
+def test_telechargement_et_rangement(engine, store, media):
+    engine.fetch(order(store, 1))
+    row = store.rows("SELECT * FROM episodes")[0]
+    base = media / "Series" / "Le Feuilleton" / "Season 03"
+    assert row["status"] == "fait" and row["file"] == str(base / "Le Feuilleton - S03E01 - Titre 1.mp4")
+    assert sorted(f.name for f in base.iterdir()) == ["Le Feuilleton - S03E01 - Titre 1.fr.srt", "Le Feuilleton - S03E01 - Titre 1.mp4"]
+    assert not (media / "Series" / ".nidoreplay").exists()
+
+
+def test_drm_jamais_retente(engine, store):
+    engine.fetch(order(store, 2))
+    assert store.rows("SELECT status FROM episodes")[0]["status"] == "drm" and engine.pick() is None
+
+
+def test_echec_retente_trois_fois(engine, store):
+    row = order(store, 3)
+    for want in ("attente", "attente", "erreur"):
+        engine.fetch(store.episode(row["id"]))
+        assert store.episode(row["id"])["status"] == want
+    assert "HTTP Error 500" in store.episode(row["id"])["message"]
+
+
+def test_annulation(engine, store, media):
+    row = order(store, 4)
+    t = threading.Thread(target=engine.fetch, args=(row,))
+    t.start()
+    for _ in range(100):
+        if engine.current and engine.current["percent"] == 10:
+            break
+        time.sleep(0.05)
+    engine.cancel(row["id"])
+    t.join(5)
+    assert not t.is_alive() and store.episode(row["id"])["status"] == "annule"
+    assert not list((media / "Series" / ".nidoreplay").iterdir())
+
+
+def test_partage_absent(engine, store, media):
+    (media / "Series").rmdir()
+    row = order(store, 1)
+    engine.fetch(row)
+    assert "partage" in store.episode(row["id"])["message"] and not (media / "Series").exists()
+
+
+def test_dossier_interdit(engine, media):
+    for bad in ("/etc", str(media / ".." / "autre"), "/"):
+        with pytest.raises(CatalogError):
+            engine.folder(bad)
+
+
+def test_horaires():
+    now = datetime(2026, 12, 27, 12, 0)  # dimanche
+    assert last_due(["07:00", "21:30"], [], now) == datetime(2026, 12, 27, 7)
+    assert next_due(["07:00", "21:30"], [], now) == datetime(2026, 12, 27, 21, 30)
+    assert last_due(["21:30"], [0], now) == datetime(2026, 12, 21, 21, 30)
+    assert next_due(["07:00"], [6], now) == datetime(2027, 1, 3, 7)
+    assert in_window(["23:00", "06:00"], now.replace(hour=2)) and not in_window(["23:00", "06:00"], now)
+    assert in_window(["", ""], now)
+
+
+def test_plage_ne_bloque_pas_la_demande_manuelle(engine, store):
+    store.set("settings", store.settings() | {"window": ["01:00", "02:00"]})
+    noon = datetime(2027, 1, 1, 12)
+    row = order(store, 1)
+    assert engine.pick(noon)["id"] == row["id"]
+    store.ep_set(row["id"], urgent=0)
+    assert engine.pick(noon) is None and engine.pick(noon.replace(hour=1, minute=30))
+
+
+def test_noms_de_fichiers():
+    assert str(plex_path("Un/Titre: ?", None, None, "2026-12-27", "Émission")) == "Un Titre/Season 2026/Un Titre - 2026-12-27 - Émission"
+    assert str(plex_path("..", None, None, None, "../../etc")) == "Sans titre/Sans titre - etc"
+    assert json.dumps(str(plex_path("Série", 2, 7, None, "Série"))) == json.dumps("Série/Season 02/Série - S02E07")
