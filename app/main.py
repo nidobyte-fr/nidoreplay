@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field, StringConstraints
 
 from . import VERSION
 from .catalog import CHANNELS, Catalog, CatalogError, channel_support, is_extract, norm
-from .engine import Engine, next_due, plex_path, safe
+from .engine import OWNED, Engine, next_due, safe
 from .store import Store
 
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "info").upper(), format="%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%S")
@@ -178,6 +178,10 @@ class Order(BaseModel):
     folder: str = Field("", max_length=500)
 
 
+class MediaPath(BaseModel):
+    path: str = Field(min_length=1, max_length=1000)
+
+
 class CatchUp(BaseModel):
     count: int = Field(ge=1, le=100)
 
@@ -291,9 +295,9 @@ def preview(body: Sub):
     rows = engine.preview(data)
     folder = data["folder"] or store.settings()["folder"]
     sample = next((i for i, kept, *_ in rows if kept), None)
-    path = plex_path(data["name"], sample["season"], sample["episode"], sample["day"], sample["title"]) if sample else None
+    path = engine.target(engine.folder(folder), data["name"], sample["season"], sample["episode"], sample["day"], sample["title"]) if sample and folder else ""
     return {"items": [i | {"kept": k, "first": f, "here": h} for i, k, f, h in rows[:200]], "total": len(rows), "kept": sum(k for _, k, *_ in rows),
-            "first": sum(f for _, _, f, _ in rows), "path": f"{folder}/{path}.mp4" if path and folder else ""}
+            "first": sum(f for _, _, f, _ in rows), "path": f"{path}.mp4" if path else ""}
 
 
 @app.post("/api/subs")
@@ -329,6 +333,23 @@ def enable_sub(sub_id: int, body: Enabled):
 def check_sub(sub_id: int):
     _known(sub_id)
     return {"added": engine.check(sub_id)}
+
+
+@app.get("/api/media")
+def media(name: str, folder: str = ""):
+    """Contenu du dossier d'une série, avant même d'être abonné."""
+    return engine.media({"name": name[:150], "folder": folder[:500]})
+
+
+@app.get("/api/subs/{sub_id}/media")
+def sub_media(sub_id: int):
+    return engine.media(_known(sub_id))
+
+
+@app.post("/api/subs/{sub_id}/media/delete")
+def delete_media(sub_id: int, body: MediaPath):
+    engine.delete_media(_known(sub_id), body.path)
+    return {"ok": True}
 
 
 @app.post("/api/subs/{sub_id}/catchup")
@@ -406,12 +427,14 @@ def folders(path: str = ""):
     if not p.is_dir():
         raise HTTPException(404, "Dossier introuvable")
     try:
-        names = sorted((d.name for d in p.iterdir() if d.is_dir() and not d.name.startswith((".", "@", "#"))), key=norm)[:1000]
+        entries = [e for e in p.iterdir() if not e.name.startswith((".", "@", "#"))]
+        names = sorted((e.name for e in entries if e.is_dir()), key=norm)[:1000]
+        videos = sorted((e.name for e in entries if e.suffix.lower() in OWNED and e.is_file()), key=norm)
     except OSError as err:
         raise HTTPException(400, "Dossier illisible") from err
     top = any(p == r.resolve() for r in engine.roots)
     return {"path": str(p), "parent": "" if top else str(p.parent), "folders": [{"name": n, "path": str(p / n)} for n in names],
-            "free": shutil.disk_usage(p).free, "writable": os.access(p, os.W_OK)}
+            "videos": videos[:200], "video_count": len(videos), "free": shutil.disk_usage(p).free, "writable": os.access(p, os.W_OK)}
 
 
 @app.post("/api/folders")

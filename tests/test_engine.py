@@ -176,7 +176,7 @@ def test_fichiers_deja_presents(media, name, seen):
     item = {"season": 3, "episode": 5, "day": "2026-12-24", "title": "Le grand départ"}
     folder = media / "Series"
     (folder / name.format(d="24-12-2026")).touch()
-    assert has(owned(folder, "Le Feuilleton"), item, "Le Feuilleton") is seen
+    assert has([f.stem for f in owned(folder, "Le Feuilleton")], item, "Le Feuilleton") is seen
 
 
 def test_seulement_ce_qui_manque(engine, store, media):
@@ -238,3 +238,42 @@ def test_suppression_hors_dossier_refusee(engine, store, tmp_path):
     with pytest.raises(CatalogError):
         engine.delete(row["id"])
     assert outside.exists()
+
+
+def test_dossier_de_la_serie_choisi_directement(engine, store, media):
+    show = media / "Series" / "le feuilleton"
+    (show / ".nidoreplay" / "1").mkdir(parents=True)
+    (show / ".nidoreplay" / "1" / "video.mp4").touch()
+    (show / "Le Feuilleton S03E05.ts").touch()
+    sub = follow(store, pick="last", last=2, folder=str(show))
+    assert [f["name"] for f in engine.media(store.subs(sub)[0])["files"]] == ["Le Feuilleton S03E05.ts"]
+    assert engine.check(sub) == 1
+    store.run("UPDATE episodes SET video_id='x', data=replace(data, 'uuid-4', 'uuid-1') WHERE status='attente'")
+    engine.fetch(engine.pick())
+    assert (show / "Season 03" / "Le Feuilleton - S03E04 - Titre 4.mp4").exists()
+
+
+def test_dossier_existant_reutilise(engine, store, media):
+    (media / "Series" / "le feuilleton").mkdir()
+    engine.fetch(order(store, 1))
+    assert [d.name for d in (media / "Series").iterdir()] == ["le feuilleton"]
+
+
+def test_contenu_du_dossier_et_suppression(engine, store, media):
+    sub = follow(store)
+    assert engine.media(store.subs(sub)[0]) == {"path": str(media / "Series" / "Le Feuilleton"), "exists": False, "files": [], "size": 0}
+    show = media / "Series" / "Le Feuilleton"
+    (show / "@eaDir").mkdir(parents=True)
+    (show / "@eaDir" / "x.mp4").touch()
+    (show / "notes.txt").touch()
+    old = show / "le.feuilleton.3x05.ts"
+    old.write_bytes(b"123")
+    engine.check(sub)
+    seen = engine.media(store.subs(sub)[0])
+    assert [f["name"] for f in seen["files"]] == [old.name] and seen["size"] == 3
+    for bad in (str(show / "notes.txt"), "/etc/passwd", str(show / "@eaDir" / "x.mp4")):
+        with pytest.raises(CatalogError):
+            engine.delete_media(store.subs(sub)[0], bad)
+    engine.delete_media(store.subs(sub)[0], str(old))
+    assert not old.exists() and statuses(store, sub)["9005"] == "supprime"
+    assert engine.catch_up(sub, 2) == 1  # le 5, supprimé volontairement, n'est pas repris

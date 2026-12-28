@@ -93,18 +93,29 @@ def plex_path(series, season, episode, day, title) -> Path:
     return Path(show, f"{show}{tail}")
 
 
-def owned(folder: Path, series) -> list[str]:
-    """Noms des vidéos déjà rangées pour cette série, quel que soit l'outil qui les a déposées."""
+def show_dir(folder: Path, series) -> Path:
+    """Dossier de la série : celui choisi s'il porte déjà son nom, sinon un sous-dossier, existant (à la casse près) ou à créer."""
     name = norm(series)
+    if name and norm(folder.name) == name:
+        return folder
     try:
-        entries = [e for e in folder.iterdir() if f"{norm(e.stem if e.is_file() else e.name)} ".startswith(f"{name} ")]
-        files = [e for e in entries if e.is_file()]
-        for e in entries:
-            if e.is_dir() and norm(e.name) == name:
-                files += [f for f in e.rglob("*") if f.is_file()]
+        found = sorted(d for d in folder.iterdir() if name and norm(d.name) == name and d.is_dir())
+    except OSError:
+        found = []
+    return next((d for d in found if d.name == safe(series)), found[0] if found else folder / safe(series))
+
+
+def owned(folder: Path, series) -> list[Path]:
+    """Vidéos déjà rangées pour cette série, quel que soit l'outil qui les a déposées."""
+    show, files = show_dir(folder, series), []
+    try:
+        if show.is_dir():
+            files = [f for f in show.rglob("*") if not any(p[0] in ".@#" for p in f.relative_to(show).parts)]
+        if show != folder:
+            files += [f for f in folder.iterdir() if norm(series) and f"{norm(f.stem)} ".startswith(f"{norm(series)} ")]
+        return [f for f in files if f.suffix.lower() in OWNED and f.is_file()]
     except OSError:
         return []
-    return [f.stem for f in files if f.suffix.lower() in OWNED]
 
 
 def has(names, item, series) -> bool:
@@ -227,7 +238,7 @@ class Engine:
         kept = [i for i in items if matches(sub, i, shortest)]
         first = {"all": kept, "last": kept[:sub["last"]], "new": []}[sub["pick"]]
         chosen, known = {id(i) for i in first}, {id(i) for i in kept}
-        names = self.owned(sub)
+        names = [f.stem for f in self.owned(sub)]
         rows = []
         for i in items:
             here = has(names, i, sub["name"])
@@ -238,12 +249,51 @@ class Engine:
         folder = sub["folder"] or self.store.settings()["folder"]
         return owned(self.folder(folder), sub["name"]) if folder else []
 
+    def target(self, base, series, season, episode, day, title) -> Path:
+        """Chemin d'un épisode, sans extension, dans le dossier de la série."""
+        path = plex_path(series, season, episode, day, title)
+        return show_dir(base, series or title).joinpath(*path.parts[1:])
+
+    def media(self, sub):
+        """Contenu du dossier de la série, du plus récent au plus ancien."""
+        folder = sub["folder"] or self.store.settings()["folder"]
+        if not folder:
+            raise CatalogError("Aucun dossier de destination choisi")
+        base = self.folder(folder)
+        if not base.is_dir():
+            raise CatalogError("Dossier introuvable : le partage du NAS est-il monté ?")
+        show, files = show_dir(base, sub["name"]), []
+        for f in self.owned(sub):
+            try:
+                info = f.stat()
+            except OSError:
+                continue
+            files.append({"path": str(f), "name": f.name, "size": info.st_size, "date": info.st_mtime,
+                          "folder": "" if f.parent in (show, base) else f.parent.name})
+        files.sort(key=lambda f: (f["date"], f["name"]), reverse=True)
+        return {"path": str(show), "exists": show.is_dir(), "files": files, "size": sum(f["size"] for f in files)}
+
+    def delete_media(self, sub, path):
+        """Supprime une vidéo du dossier de la série, même déposée par un autre outil."""
+        media = next((f for f in self.owned(sub) if str(f) == path), None)
+        if not media:
+            raise CatalogError("Vidéo introuvable dans le dossier de la série")
+        mine = self.store.rows("SELECT id FROM episodes WHERE file=? AND status='fait'", path)
+        if mine:
+            return self.delete(mine[0]["id"])
+        self._erase(media, self.folder(sub["folder"] or self.store.settings()["folder"]))
+        # Supprimé volontairement : « Rattraper » ne doit pas le reprendre.
+        for row in self.store.rows("SELECT id, data FROM episodes WHERE sub_id=? AND status='ignore'", sub["id"]):
+            if has([media.stem], json.loads(row["data"]), sub["name"]):
+                self.store.ep_set(row["id"], status="supprime", message="")
+        return None
+
     def catch_up(self, sub_id, count):
         """Reprend, parmi les derniers épisodes en ligne, ceux qui manquent. Un épisode déjà téléchargé puis supprimé ne manque pas."""
         self.check(sub_id)
         sub = self.store.subs(sub_id)[0]
         latest = [i for i, kept, *_ in self.preview(sub) if kept][:count]
-        names, added = self.owned(sub), 0
+        names, added = [f.stem for f in self.owned(sub)], 0
         for i in latest:
             row = self.store.rows("SELECT id, status, message FROM episodes WHERE source=? AND video_id=?", i["source"], i["id"])
             if row and row[0]["status"] in ("ignore", "annule", "erreur") and row[0]["message"] != "Rediffusion" and not has(names, i, sub["name"]):
@@ -343,28 +393,29 @@ class Engine:
         if current and current["id"] == ep_id and process:
             process.terminate()
 
+    def _erase(self, media, base):
+        try:
+            if media.is_file():
+                media.unlink()
+            for srt in media.parent.glob("*.srt") if media.parent.is_dir() else []:
+                if srt.name in (f"{media.stem}.srt", f"{media.stem}.fr.srt"):
+                    srt.unlink()
+            for parent in media.parents:  # dossiers de saison et de série devenus vides
+                if base not in parent.parents:
+                    break
+                parent.rmdir()
+        except OSError as err:
+            if media.exists():
+                log.warning("Suppression de %s : %s", media, err)
+                raise CatalogError("Suppression refusée : le dossier est-il accessible en écriture ?") from err
+        log.info("Supprimé : %s", media)
+
     def delete(self, ep_id):
         """Supprime le fichier et ses sous-titres. L'épisode reste connu : il ne sera pas repris."""
         self.cancel(ep_id)
         row = self.store.episode(ep_id)
         if row and row["file"]:
-            media = self.folder(row["file"])
-            try:
-                if media.is_file():
-                    media.unlink()
-                for srt in media.parent.glob("*.srt") if media.parent.is_dir() else []:
-                    if srt.name in (f"{media.stem}.srt", f"{media.stem}.fr.srt"):
-                        srt.unlink()
-                show = self.folder(row["folder"] or self.store.settings()["folder"])
-                for parent in media.parents:  # dossiers de saison et de série devenus vides
-                    if show not in parent.parents:
-                        break
-                    parent.rmdir()
-            except OSError as err:
-                if media.exists():
-                    log.warning("Suppression de %s : %s", media, err)
-                    raise CatalogError("Suppression refusée : le dossier est-il accessible en écriture ?") from err
-            log.info("Supprimé : %s", media)
+            self._erase(self.folder(row["file"]), self.folder(row["folder"] or self.store.settings()["folder"]))
         self.store.ep_set(ep_id, status="supprime", message="")
 
     def fetch(self, row):
@@ -463,7 +514,7 @@ class Engine:
         day = row["day"]
         if not day and re.fullmatch(r"\d{8}", str(info.get("upload_date") or "")):
             day = f"{info['upload_date'][:4]}-{info['upload_date'][4:6]}-{info['upload_date'][6:]}"
-        target = base / plex_path(row["series"] or item["program"] or info.get("series"), season, episode, day, numbering(item["title"])[2])
+        target = self.target(base, row["series"] or item["program"] or info.get("series"), season, episode, day, numbering(item["title"])[2])
         try:
             target.parent.mkdir(parents=True, exist_ok=True)
             final, n = target.with_name(target.name + media.suffix), 2

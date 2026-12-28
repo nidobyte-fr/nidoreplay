@@ -7,14 +7,17 @@
 <style>
 :root { --bg:#f4f4f7; --card:#fff; --text:#1b1c26; --muted:#62647a; --line:#dfe0e9; --accent:#3f3fae; --on:#fff; --soft:#e9e9f8; --chip:#ededf3;
   --warn:#8a5200; --warnbg:#fdf0d8; --err:#b3261e; --errbg:#fbe5e3; --ok:#0c6b48; --okbg:#e0f2ea; font-size:15px; color-scheme:light dark; }
-@media (prefers-color-scheme:dark) { :root { --bg:#12131a; --card:#1b1d27; --text:#e6e7f0; --muted:#9c9fb5; --line:#2f3240; --accent:#a3a5ff; --on:#14153a;
+@media (prefers-color-scheme:dark) { :root:not([data-theme=light]) { --bg:#12131a; --card:#1b1d27; --text:#e6e7f0; --muted:#9c9fb5; --line:#2f3240; --accent:#a3a5ff; --on:#14153a;
   --soft:#282a4a; --chip:#282b38; --warn:#ebb860; --warnbg:#35290f; --err:#ff8f86; --errbg:#3b1c1a; --ok:#6fd3a8; --okbg:#16322a; } }
+:root[data-theme=dark] { --bg:#12131a; --card:#1b1d27; --text:#e6e7f0; --muted:#9c9fb5; --line:#2f3240; --accent:#a3a5ff; --on:#14153a;
+  --soft:#282a4a; --chip:#282b38; --warn:#ebb860; --warnbg:#35290f; --err:#ff8f86; --errbg:#3b1c1a; --ok:#6fd3a8; --okbg:#16322a; color-scheme:dark; } :root[data-theme=light] { color-scheme:light; }
 * { box-sizing:border-box; } [hidden] { display:none !important; }
 body { margin:0; background:var(--bg); color:var(--text); font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; line-height:1.45; }
 button,input,select { font:inherit; color:inherit; }
 h1 { font-size:1.2rem; margin:0; } h2 { font-size:1.1rem; margin:0; } h3 { font-size:1rem; margin:0; overflow-wrap:anywhere; }
 main { max-width:1180px; margin:0 auto; padding:16px 16px 70px; }
-.top { display:flex; align-items:baseline; gap:10px; margin-bottom:10px; } .top small,.muted { color:var(--muted); } .small { font-size:.87rem; }
+.btn.icon { padding:0; width:38px; height:38px; flex:none; color:inherit; display:inline-flex; align-items:center; justify-content:center; } .icon svg { width:20px; height:20px; flex:none; fill:currentColor; }
+.top { display:flex; align-items:center; gap:10px; margin-bottom:10px; } .top small,.muted { color:var(--muted); } .small { font-size:.87rem; }
 nav { display:flex; gap:2px; border-bottom:1px solid var(--line); margin-bottom:18px; overflow-x:auto; }
 nav button { border:0; background:none; padding:10px 13px; min-height:44px; color:var(--muted); font-weight:600; cursor:pointer; border-bottom:2px solid transparent; white-space:nowrap; }
 nav button[aria-selected=true] { color:var(--accent); border-color:var(--accent); }
@@ -41,7 +44,7 @@ input.w,select.w { width:100%; } label.f,.f { display:block; font-weight:600; ma
 dialog { border:1px solid var(--line); border-radius:12px; background:var(--card); color:var(--text); width:min(700px,calc(100vw - 20px)); max-height:calc(100dvh - 30px); padding:0; overflow:auto; }
 dialog::backdrop { background:#0008; } .dlg { padding:18px 20px; } .foot { position:sticky; bottom:0; background:var(--card); border-top:1px solid var(--line); padding:12px 20px; display:flex; gap:8px; justify-content:flex-end; flex-wrap:wrap; }
 .list { list-style:none; margin:8px 0 0; padding:0; } .list li { display:flex; gap:10px; align-items:center; padding:8px 0; border-top:1px solid var(--line); } .list li.off { color:var(--muted); }
-.box { border:1px solid var(--line); border-radius:8px; padding:4px 12px 8px; margin-top:16px; }
+summary { cursor:pointer; padding:6px 0; overflow-wrap:anywhere; } .box { border:1px solid var(--line); border-radius:8px; padding:4px 12px 8px; margin-top:16px; }
 .path { font-family:ui-monospace,Consolas,monospace; font-size:.84rem; overflow-wrap:anywhere; }
 .chan { display:grid; grid-template-columns:128px 1fr; gap:10px; border-top:1px solid var(--line); padding:9px 0; } .chan > div:first-child { font-weight:600; } .chan .tag { display:inline-block; margin-top:3px; font-weight:400; }
 .progs { display:flex; gap:7px; overflow-x:auto; padding-bottom:4px; } .prog { flex:0 0 190px; text-align:left; border:1px solid var(--line); background:var(--card); border-radius:8px; padding:7px 10px; cursor:pointer; }
@@ -54,7 +57,7 @@ dialog::backdrop { background:#0008; } .dlg { padding:18px 20px; } .foot { posit
 </head>
 <body>
 <main>
-  <div class="top"><h1>NidoReplay</h1><small id="version"></small><small class="grow" id="busy" role="status"></small></div>
+  <div class="top"><h1>NidoReplay</h1><small id="version"></small><small class="grow" id="busy" role="status"></small><button class="btn icon" id="theme" type="button"></button><a class="btn icon" href="https://github.com/nidobyte-fr/hassio-addons" target="_blank" rel="noopener noreferrer" title="NidoReplay sur GitHub" aria-label="NidoReplay sur GitHub"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 0 0-3.16 19.49c.5.09.68-.22.68-.48 0-.24-.01-.87-.01-1.7-2.78.6-3.37-1.34-3.37-1.34-.45-1.16-1.11-1.47-1.11-1.47-.91-.62.07-.61.07-.61 1 .07 1.53 1.03 1.53 1.03.9 1.53 2.36 1.09 2.94.83.09-.65.35-1.09.63-1.34-2.22-.25-4.55-1.11-4.55-4.94 0-1.09.39-1.98 1.03-2.68-.1-.25-.45-1.27.1-2.65 0 0 .84-.27 2.75 1.02a9.5 9.5 0 0 1 5 0c1.91-1.29 2.75-1.02 2.75-1.02.55 1.38.2 2.4.1 2.65.64.7 1.03 1.59 1.03 2.68 0 3.84-2.34 4.68-4.57 4.93.36.31.68.92.68 1.85 0 1.34-.01 2.42-.01 2.74 0 .27.18.58.69.48A10 10 0 0 0 12 2Z"/></svg></a></div>
   <nav role="tablist" id="tabs" hidden></nav>
   <section id="view"><p class="muted spin">Chargement</p></section>
 </main>
@@ -67,6 +70,15 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": 
 const TABS = { subs: "Abonnements", catalog: "Catalogue", guide: "Programme TV", queue: "Téléchargements", settings: "Réglages" };
 const DAYS = ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"];
 const STATUS = { attente: ["En attente", ""], encours: ["En cours", "on"], fait: ["Téléchargé", "ok"], erreur: ["Échec", "err"], drm: ["Protégé (DRM)", "warn"], ignore: ["Non retenu", ""], annule: ["Annulé", ""], supprime: ["Supprimé", ""] };
+const root = document.documentElement, system = matchMedia("(prefers-color-scheme: dark)"), KEY = "nidoreplay.theme";
+const dark = () => (root.dataset.theme || (system.matches ? "dark" : "light")) === "dark";
+function theme(choice) {
+  if (choice) { root.dataset.theme = choice; try { localStorage.setItem(KEY, choice); } catch { /* stockage indisponible */ } }
+  const b = $("#theme"), label = dark() ? "Passer en mode jour" : "Passer en mode nuit"; b.title = label; b.setAttribute("aria-label", label);
+  b.innerHTML = dark() ? `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9 7 7M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>` : `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11Z"/></svg>`;
+}
+try { const kept = localStorage.getItem(KEY); if (kept === "dark" || kept === "light") root.dataset.theme = kept; } catch { /* stockage indisponible */ }
+theme(); system.addEventListener("change", () => theme()); $("#theme").onclick = () => theme(dark() ? "light" : "dark");
 let S = null, tab = "subs", cat = { channel: "france-3", mode: "programs", items: null, filter: "", q: "" }, guide = { day: 0, part: 2 }, seq = 0;
 
 async function api(path, method = "GET", body) {
@@ -116,11 +128,20 @@ function subs() {
   v.innerHTML = S.subs.map(s => `<article class="card item" data-id="${s.id}">${pic(s.image)}<div class="grow"><h3>${esc(s.name)}</h3>
     <div class="muted small">${s.enabled ? s.next ? "Prochaine vérification " + when(s.next) : "" : "En pause"}${s.last_ok ? " · dernière " + when(s.last_ok) : ""}</div>
     <div class="chips" style="margin-top:6px">${s.kind === "search" ? `<span class="tag">Recherche « ${esc(s.ref)} »</span>` : ""}${["fait", "attente", "encours", "erreur", "drm"].filter(k => s.counts[k]).map(k => `<span class="tag ${STATUS[k][1]}">${STATUS[k][0]} : ${s.counts[k]}</span>`).join("")}${s.message ? `<span class="tag warn" style="white-space:normal">${esc(s.message)}</span>` : ""}</div></div>
-    <div class="row"><button class="btn" data-a="check">Vérifier</button><button class="btn" data-a="eps">Épisodes</button><button class="btn" data-a="edit">Modifier</button><button class="btn" data-a="pause">${s.enabled ? "Pause" : "Reprendre"}</button></div></article>`).join("");
+    <div class="row"><button class="btn" data-a="check">Vérifier</button><button class="btn" data-a="eps">Épisodes</button><button class="btn" data-a="media">Dossier</button><button class="btn" data-a="edit">Modifier</button><button class="btn" data-a="pause">${s.enabled ? "Pause" : "Reprendre"}</button></div></article>`).join("");
   $$("[data-a]", v).forEach(b => b.onclick = () => { const s = S.subs.find(x => x.id == b.closest("[data-id]").dataset.id);
     if (b.dataset.a === "edit") return subForm(s);
     if (b.dataset.a === "eps") return subEpisodes(s, b);
+    if (b.dataset.a === "media") return subMedia(s, b);
     busy(b, async () => { if (b.dataset.a === "check") { const r = await api(`subs/${s.id}/check`, "POST"); toast(r.added ? `${r.added} épisode(s) à télécharger` : "Aucun nouvel épisode"); } else await api(`subs/${s.id}/enabled`, "POST", { enabled: !s.enabled }); await refresh(); if (tab === "subs") subs(); }); });
+}
+const count = n => `${n} vidéo${n > 1 ? "s" : ""}`;
+const mediaLine = f => `<div class="grow" style="overflow-wrap:anywhere">${esc(f.name)}<div class="muted small">${[f.folder && esc(f.folder), size(f.size), day(new Date(f.date * 1000).toLocaleDateString("sv"))].filter(Boolean).join(" · ")}</div></div>`;
+function subMedia(s, btn) {
+  busy(btn, async () => { const r = await api(`subs/${s.id}/media`);
+    open(`<div class="dlg"><h2>${esc(s.name)}</h2><p class="path muted">${esc(r.path)}</p>${r.files.length ? `<p>${count(r.files.length)} · ${size(r.size)}</p><ul class="list">${r.files.map((f, n) => `<li>${mediaLine(f)}<button class="btn danger" data-rm="${n}">Supprimer</button></li>`).join("")}</ul>` : `<p>${r.exists ? "Aucune vidéo dans ce dossier." : "Ce dossier n'existe pas encore : il sera créé au premier téléchargement."}</p>`}</div><div class="foot"><button class="btn" data-close>Fermer</button></div>`);
+    $$("[data-rm]", dlg).forEach(b => b.onclick = () => { if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = "Effacer définitivement"; setTimeout(() => { delete b.dataset.sure; b.textContent = "Supprimer"; }, 5000); return; }
+      busy(b, async () => { await api(`subs/${s.id}/media/delete`, "POST", { path: r.files[b.dataset.rm].path }); toast("Vidéo supprimée"); subMedia(s); }); }); });
 }
 const dlg = $("#dlg");
 function open(html) { dlg.innerHTML = html; $$("[data-close]", dlg).forEach(b => b.onclick = () => dlg.close()); if (!dlg.open) dlg.showModal(); dlg.scrollTop = 0; }
@@ -142,12 +163,18 @@ function subForm(s) {
     <label class="f" for="f-inc">Garder si le titre contient</label><input class="w" id="f-inc" type="text" placeholder="Vide : tout garder" value="${esc(words(s.include))}"><p class="help">Plusieurs mots ou expressions séparés par des virgules : un seul suffit.</p>
     <label class="f" for="f-exc">Écarter si le titre contient</label><input class="w" id="f-exc" type="text" placeholder="Exemple : bonus, coulisses" value="${esc(words(s.exclude))}">
     <label class="f" for="f-min">Durée minimale (minutes)</label><input id="f-min" type="number" min="0" max="600" value="${s.min_minutes || ""}" placeholder="${S.settings.min_minutes}" style="width:100px"><p class="help">Vide : celle des réglages. Les extraits et bandes-annonces sont toujours écartés.</p>
-    <div class="f">Dossier de destination</div><div class="row"><span class="path grow" id="f-folder"></span><button type="button" class="btn" id="f-pick">Choisir</button><button type="button" class="btn" id="f-reset">Par défaut</button></div>
+    <div class="f">Dossier de destination</div><div class="row"><span class="path grow" id="f-folder"></span><button type="button" class="btn" id="f-pick">Choisir</button><button type="button" class="btn" id="f-reset">Par défaut</button></div><details class="box" id="f-media" hidden><summary></summary><ul class="list"></ul></details>
     <div class="f">Jours de vérification</div><div class="chips days">${DAYS.map((d, i) => `<button type="button" class="btn" data-day="${i}" aria-pressed="${days.has(i)}">${d}</button>`).join("")}</div><p class="help">Aucun jour choisi : tous les jours.</p>
     <label class="f" for="f-times">Heures de vérification</label><input class="w" id="f-times" type="text" placeholder="Par défaut : ${esc(S.settings.times.join(", "))}" value="${esc((s.times || []).join(", "))}"><p class="help">Exemple : 21:30, 23:00</p>
     <div class="box" id="f-prev"><p class="muted small">L'aperçu montre les épisodes en ligne et ceux qui seront pris.</p></div></div>
     <div class="foot">${isNew ? "" : `<button type="button" class="btn danger" id="f-del" style="margin-right:auto">Supprimer</button>`}<button type="button" class="btn" data-close>Annuler</button><button type="button" class="btn" id="f-show">Aperçu</button><button class="btn primary">${isNew ? "Activer" : "Enregistrer"}</button></div></form>`);
-  const label = () => $("#f-folder").textContent = folder || `${S.settings.folder || "aucun"} (par défaut)`; label();
+  let asked = 0;
+  const content = async () => { const mine = ++asked, m = $("#f-media"), name = $("#f-name").value.trim(); m.hidden = !name; if (!name) return;
+    $("summary", m).textContent = "Lecture du dossier"; $("ul", m).innerHTML = "";
+    try { const r = await api(`media?name=${encodeURIComponent(name)}&folder=${encodeURIComponent(folder)}`); if (mine !== asked || !m.isConnected) return;
+      $("summary", m).innerHTML = `${r.files.length ? `<b>${count(r.files.length)}</b> déjà dans` : r.exists ? "Aucune vidéo dans" : "Sera créé :"} <span class="path">${esc(r.path)}</span>`; $("ul", m).innerHTML = r.files.map(f => `<li>${mediaLine(f)}</li>`).join(""); }
+    catch (e) { if (mine === asked && m.isConnected) $("summary", m).textContent = e.message; } };
+  const label = () => { $("#f-folder").textContent = folder || `${S.settings.folder || "aucun"} (par défaut)`; content(); }; label(); $("#f-name").onchange = content;
   const split = x => $(x).value.split(",").map(t => t.trim()).filter(Boolean);
   const read = () => ({ name: $("#f-name").value.trim(), kind: s.kind || "program", source: s.source, ref: s.ref, image: /^https:/.test(s.image || "") ? s.image : null, include: split("#f-inc"), exclude: split("#f-exc"), min_minutes: +$("#f-min").value || 0,
     pick: $("[name=pick]:checked").value, last: +$("#f-last").value || 5, folder, days: [...days], times: split("#f-times").map(t => t.replace(/h/i, ":").replace(/^(\d):/, "0$1:").replace(/:$/, ":00")) });
@@ -166,7 +193,7 @@ function subForm(s) {
 async function pickFolder(host, start, done) {
   const go = async path => { const r = await api("folders?path=" + encodeURIComponent(path));
     host.innerHTML = `<p class="row"><span class="path grow">${esc(r.path || "Emplacements disponibles")}</span>${r.free != null ? `<span class="muted small">${size(r.free)} libres</span>` : ""}</p>${r.writable === false ? `<p class="note err">Écriture refusée dans ce dossier.</p>` : ""}
-      <ul class="list" style="max-height:240px;overflow:auto">${r.parent != null ? `<li><button type="button" class="btn" data-p="${esc(r.parent)}">Dossier parent</button></li>` : ""}${r.folders.map(f => `<li><button type="button" class="btn grow" style="text-align:left" data-p="${esc(f.path)}">${esc(f.name)}</button></li>`).join("") || `<li class="muted">Aucun sous-dossier</li>`}</ul>
+      <ul class="list" style="max-height:240px;overflow:auto">${r.parent != null ? `<li><button type="button" class="btn" data-p="${esc(r.parent)}">Dossier parent</button></li>` : ""}${r.folders.map(f => `<li><button type="button" class="btn grow" style="text-align:left" data-p="${esc(f.path)}">${esc(f.name)}</button></li>`).join("") || `<li class="muted">Aucun sous-dossier</li>`}${r.video_count ? `<li class="muted">${count(r.video_count)} dans ce dossier</li>` : ""}${(r.videos || []).map(n => `<li class="small" style="overflow-wrap:anywhere">${esc(n)}</li>`).join("")}</ul>
       ${r.path ? `<div class="row" style="margin-top:10px"><input type="text" class="grow" placeholder="Nouveau dossier" aria-label="Nom du nouveau dossier" data-new><button type="button" class="btn" data-mk>Créer</button><button type="button" class="btn primary" data-ok>Choisir ce dossier</button></div>` : ""}`;
     $$("[data-p]", host).forEach(b => b.onclick = () => busy(b, () => go(b.dataset.p)));
     if (r.path) { $("[data-mk]", host).onclick = e => busy(e.target, async () => { const n = $("[data-new]", host).value.trim(); if (n) await go((await api("folders", "POST", { parent: r.path, name: n })).path); });

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.0
+
+- Bouton **Dossier** sur chaque abonnement : vidéos déjà présentes dans le dossier de la série, avec
+  leur taille et leur date, même déposées par un autre outil. Elles peuvent y être supprimées.
+- Ces vidéos sont aussi affichées à la création d'un abonnement, et lors du choix d'un dossier.
+- Si le dossier choisi porte déjà le nom de la série, les épisodes y sont rangés directement au lieu
+  d'un sous-dossier du même nom. Un dossier existant est réutilisé même si sa casse diffère.
+- Bouton jour/nuit et lien vers GitHub dans l'en-tête.
+
 ## 0.1.3
 
 - Réglages et documentation : retrait des indications sur la suppression après lecture, que l'add-on ne

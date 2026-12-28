@@ -35,12 +35,18 @@ Un à la fois, avec trois essais. La **plage de téléchargement** des réglages
 abonnements ; une vidéo demandée à la main part tout de suite. Le fichier est préparé dans un dossier
 caché `.nidoreplay` à côté de la destination, puis déplacé une fois complet.
 
+Le dossier choisi est celui qui contient vos séries : un sous-dossier par série y est utilisé ou créé.
+Vous pouvez aussi choisir directement le dossier de la série, s'il porte son nom.
+
 Rangement : `Série/Season 01/Série - S01E02 - Titre.mp4`, ou la date de diffusion quand l'épisode
 n'est pas numéroté : `Série/Season 2026/Série - 2026-12-27 - Titre.mp4`.
 
 ## Suppression
 
 Dans **Téléchargements**, **Supprimer** efface le fichier et ses sous-titres, après confirmation.
+
+**Dossier**, sur un abonnement, montre toutes les vidéos présentes dans le dossier de la série et
+permet aussi de les supprimer.
 
 Un épisode supprimé, ici ou directement dans le dossier, n'est pas téléchargé à nouveau.
 
