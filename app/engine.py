@@ -170,7 +170,8 @@ class Engine:
 
     def env(self):
         env = os.environ | {"PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8"}
-        env.pop("SUPERVISOR_TOKEN", None)
+        for secret in ("SUPERVISOR_TOKEN", "NIDOREPLAY_PASSWORD"):
+            env.pop(secret, None)
         if self.library.is_dir():
             env["PYTHONPATH"] = str(self.library)
         return env

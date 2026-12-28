@@ -1,3 +1,5 @@
+import ast
+import json
 import re
 from pathlib import Path
 
@@ -34,6 +36,38 @@ def test_acces(client):
     assert client.put("/api/settings", json={}, headers={"x-nidoreplay": "0"}).status_code == 403
 
 
+@pytest.fixture
+def addon(client, monkeypatch):
+    monkeypatch.setattr(main, "ADDON", True)
+    monkeypatch.setattr(main, "_failures", [])
+    return client
+
+
+def test_addon_acces_direct(addon, monkeypatch):
+    monkeypatch.setattr(main, "PASSWORD", "")
+    assert addon.get("/").status_code == 200 and addon.get("/api/state").status_code == 401
+    refused = addon.post("/api/login", json={"password": ""})
+    assert refused.status_code == 403 and "admin_password" in refused.json()["detail"]
+    monkeypatch.setattr(main, "PASSWORD", "choisi")
+    assert addon.post("/api/login", json={"password": "choisi"}).status_code == 200
+    direct = addon.get("/api/state")
+    assert direct.status_code == 200 and direct.json()["addon"] and direct.headers["x-frame-options"] == "DENY"
+    assert "choisi" not in direct.text
+
+
+def test_ingress_sans_mot_de_passe(addon, monkeypatch):
+    from starlette.requests import Request
+    seen = Request({"type": "http", "client": (main.INGRESS_PEER, 1), "headers": []})
+    assert main._allowed(seen)
+    monkeypatch.setattr(main, "ADDON", False)
+    assert not main._allowed(seen)  # en Docker, cette adresse ne prouve rien
+
+
+def test_blocage_apres_dix_echecs(addon):
+    codes = [addon.post("/api/login", json={"password": "non"}).status_code for _ in range(11)]
+    assert codes == [401] * 10 + [429]
+
+
 def test_parcours(user):
     sub = {"name": "Le Feuilleton", "kind": "program", "source": "francetv", "ref": "france-3_le-feuilleton", "pick": "last", "last": 2}
     assert user.post("/api/subs", json=sub).status_code == 400  # aucun dossier
@@ -66,3 +100,42 @@ def test_entrees_refusees(user):
 def test_versions_alignees():
     assert re.search(r'^version: "(.+)"', (ROOT / "config.yaml").read_text(), re.M)[1] == VERSION
     assert re.search(r"^## (\S+)", (ROOT / "CHANGELOG.md").read_text(), re.M)[1] == VERSION
+
+
+def _server_messages():
+    """Tous les messages que le serveur peut montrer, valeurs remplacées par un mot ou un nombre."""
+    def text(node):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            return [node.value]
+        if isinstance(node, ast.JoinedStr):
+            return ["".join(p.value if isinstance(p, ast.Constant) else "12" for p in node.values)]
+        if isinstance(node, ast.IfExp):
+            return text(node.body) + text(node.orelse)
+        return []
+
+    for path in (ROOT / "app").glob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text())):
+            found = []
+            if isinstance(node, ast.Call):
+                name = getattr(node.func, "id", getattr(node.func, "attr", ""))
+                if name in ("CatalogError", "HTTPException", "fail"):
+                    found = [t for a in node.args for t in text(a)]
+                found += [t for k in node.keywords if k.arg == "message" for t in text(k.value)]
+            elif isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") in ("note", "empty"):
+                found = text(node.value)
+            elif isinstance(node, ast.Dict):
+                found = [t for k, v in zip(node.keys, node.values, strict=True) if getattr(k, "value", "") == "detail" for t in text(v)]
+            yield from (t for t in found if t.strip(" ;"))
+
+
+def test_tout_est_traduit():
+    page = (ROOT / "app/web/index.html").read_text()
+    english = json.loads(re.search(r"^const EN = (.*);$", page, re.M)[1])
+    patterns = [p for p, _ in json.loads(re.search(r"^const EN_SERVER = (.*);$", page, re.M)[1])]
+    used = {json.loads(m) for m in re.findall(r'\bL\(("(?:[^"\\]|\\.)*")', page)}
+    assert len(used) > 150 and not used - set(english)
+    for fr, en in english.items():
+        assert set(re.findall(r"\{\w+\}", fr)) == set(re.findall(r"\{\w+\}", en)), fr
+    messages = set(_server_messages())
+    assert len(messages) > 40
+    assert not [m for m in messages if m not in english and not any(re.search(p, m) for p in patterns)]

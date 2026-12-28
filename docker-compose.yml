@@ -9,7 +9,7 @@ services:
       NIDOREPLAY_PASSWORD: ${NIDOREPLAY_PASSWORD:?définissez NIDOREPLAY_PASSWORD dans un fichier .env}
       TZ: Europe/Paris
     ports:
-      - "8099:8099"
+      - "8102:8099"
     volumes:
       - ./data:/data
       - ${MEDIA:-./media}:/media

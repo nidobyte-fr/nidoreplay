@@ -1,5 +1,12 @@
 configuration:
+  admin_password:
+    name: Direct access password
+    description: >-
+      Asked when the page is opened through the add-on port, to be enabled in the
+      Network section. Not needed from Home Assistant. Empty: direct access refused.
   log_level:
     name: Log level
     description: >-
       Level of detail of the log. Everything else is set in the add-on page.
+network:
+  8099/tcp: Web page, direct access (asks for a password)

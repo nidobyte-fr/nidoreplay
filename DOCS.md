@@ -61,9 +61,27 @@ Les catalogues lus ne sont pas documentés par les chaînes et peuvent changer. 
 échouent, essayez **Réglages > yt-dlp > Mettre à jour**. Si c'est le catalogue, une mise à jour de
 l'add-on est nécessaire.
 
+## Accès direct dans Home Assistant
+
+La page s'ouvre depuis le panneau latéral, sans mot de passe. Pour l'ouvrir aussi par une adresse à
+part, définissez **admin_password** dans la configuration de l'add-on, puis donnez un numéro au port
+8099 dans la partie **Réseau**. Sans mot de passe, l'accès direct est refusé.
+
 ## Docker sans Home Assistant
 
 Voir `docker-compose.yml` : définissez `NIDOREPLAY_PASSWORD` et le volume de vos séries sur `/media`.
+La page est sur le port 8102.
+
+Dix mots de passe faux en cinq minutes bloquent la connexion. Pour un accès depuis Internet, passez
+par un proxy HTTPS, jamais par le port directement.
+
+## Données
+
+Abonnements, historique et réglages sont dans `/data`, inclus dans les sauvegardes de Home Assistant.
+En Docker, sauvegardez le dossier `data`. Les vidéos sont dans vos propres dossiers.
+
+Les vignettes des programmes sont chargées par votre navigateur depuis les sites des chaînes : elles
+viennent de leur catalogue et ne sont pas copiées par l'add-on.
 
 ## Sources
 

@@ -1,5 +1,5 @@
 name: "NidoReplay"
-version: "0.2.0"
+version: "0.3.0"
 slug: "nidoreplay"
 image: "ghcr.io/nidobyte-fr/nidoreplay"
 stage: experimental
@@ -13,11 +13,16 @@ arch:
 startup: application
 boot: auto
 
-# Page dans le panneau latéral, par Ingress uniquement : aucun port publié.
+# Page dans le panneau latéral, par Ingress. Accès direct facultatif : port fermé par
+# défaut, protégé par admin_password.
 ingress: true
 ingress_port: 8099
 panel_icon: mdi:television-play
 panel_title: "NidoReplay"
+ports:
+  8099/tcp: null
+ports_description:
+  8099/tcp: "Page web en accès direct (demande admin_password)"
 
 # Dossiers de destination, dont les stockages réseau ajoutés dans Home Assistant.
 map:
@@ -29,4 +34,5 @@ map:
 options:
   log_level: "info"
 schema:
+  admin_password: "password?"
   log_level: "list(debug|info|warning|error)"

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0
+
+- **Docker : la page est maintenant sur le port 8102** au lieu de 8099. Pour garder l'ancien, remettez
+  `8099:8099` dans `docker-compose.yml`. Rien ne change dans Home Assistant.
+- Interface en français et en anglais, avec un bouton de langue dans l'en-tête.
+- Home Assistant : accès direct facultatif à la page par un port, fermé par défaut et protégé par la
+  nouvelle option `admin_password`.
+
 ## 0.2.0
 
 - Bouton **Dossier** sur chaque abonnement : vidéos déjà présentes dans le dossier de la série, avec

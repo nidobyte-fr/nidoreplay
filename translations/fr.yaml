@@ -1,5 +1,12 @@
 configuration:
+  admin_password:
+    name: Mot de passe de l'accès direct
+    description: >-
+      Demandé quand la page est ouverte par le port de l'add-on, à activer dans la
+      partie Réseau. Inutile depuis Home Assistant. Vide : accès direct refusé.
   log_level:
     name: Niveau de journalisation
     description: >-
       Niveau de détail du journal. Tout le reste se règle dans la page de l'add-on.
+network:
+  8099/tcp: Page web en accès direct (demande un mot de passe)
