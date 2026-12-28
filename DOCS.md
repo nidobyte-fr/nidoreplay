@@ -80,8 +80,8 @@ par un proxy HTTPS, jamais par le port directement.
 Abonnements, historique et réglages sont dans `/data`, inclus dans les sauvegardes de Home Assistant.
 En Docker, sauvegardez le dossier `data`. Les vidéos sont dans vos propres dossiers.
 
-Les vignettes des programmes sont chargées par votre navigateur depuis les sites des chaînes : elles
-viennent de leur catalogue et ne sont pas copiées par l'add-on.
+Les vignettes des programmes sont chargées par votre navigateur depuis les sites des chaînes, qui
+voient donc son adresse IP. La page fonctionne aussi sans elles.
 
 ## Sources
 

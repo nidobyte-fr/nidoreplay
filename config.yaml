@@ -1,5 +1,5 @@
 name: "NidoReplay"
-version: "0.3.0"
+version: "0.3.1"
 slug: "nidoreplay"
 image: "ghcr.io/nidobyte-fr/nidoreplay"
 stage: experimental

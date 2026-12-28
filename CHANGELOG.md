@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1
+
+- Une vignette qui ne se charge pas laisse un fond neutre au lieu d'une icône d'image cassée.
+
 ## 0.3.0
 
 - **Docker : la page est maintenant sur le port 8102** au lieu de 8099. Pour garder l'ancien, remettez

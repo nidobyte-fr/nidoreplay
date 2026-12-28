@@ -117,6 +117,8 @@ const size = n => n > 1e9 ? (n / 1e9).toLocaleString(LOC(), { minimumFractionDig
 const num = v => v.episode ? `S${String(v.season || 1).padStart(2, "0")}E${String(v.episode).padStart(2, "0")}` : "";
 const meta = v => [num(v), day(v.day), v.duration ? Math.max(1, Math.round(v.duration / 60)) + " min" : ""].filter(Boolean).join(" · ");
 const pic = i => i && /^https:\/\//.test(i) ? `<img src="${esc(i)}" alt="" loading="lazy">` : `<div class="ph"></div>`;
+// Vignette injoignable : fond neutre à la place de l'icône d'image cassée. L'événement ne remonte pas, d'où la capture.
+document.addEventListener("error", e => { if (e.target.tagName === "IMG") { const ph = document.createElement("div"); ph.className = "ph"; e.target.replaceWith(ph); } }, true);
 const tag = s => s ? `<span class="tag ${STATUS[s][1]}">${L(STATUS[s][0])}</span>` : "";
 const empty = (h, p, b = "") => `<div class="empty"><h2>${h}</h2><p>${p}</p>${b}</div>`;
 
