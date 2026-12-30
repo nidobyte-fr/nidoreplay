@@ -63,6 +63,16 @@ def test_ingress_sans_mot_de_passe(addon, monkeypatch):
     assert not main._allowed(seen)  # en Docker, cette adresse ne prouve rien
 
 
+def test_installable_sans_connexion(client):
+    manifest = client.get("/manifest.webmanifest")
+    assert manifest.headers["content-type"].startswith("application/manifest+json")
+    icons = manifest.json()["icons"]
+    assert {i["sizes"] for i in icons} == {"192x192", "512x512"} and any(i.get("purpose") == "maskable" for i in icons)
+    for name in [i["src"] for i in icons] + ["icon.svg", "icon-180.png"]:
+        assert client.get("/" + name).status_code == 200
+    assert client.get("/main.py").status_code == 401
+
+
 def test_blocage_apres_dix_echecs(addon):
     codes = [addon.post("/api/login", json={"password": "non"}).status_code for _ in range(11)]
     assert codes == [401] * 10 + [429]

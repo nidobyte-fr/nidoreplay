@@ -61,6 +61,11 @@ Les catalogues lus ne sont pas documentés par les chaînes et peuvent changer. 
 échouent, essayez **Réglages > yt-dlp > Mettre à jour**. Si c'est le catalogue, une mise à jour de
 l'add-on est nécessaire.
 
+## Installer sur un téléphone
+
+Ouvrez la page par son accès direct en HTTPS (pas depuis le panneau de Home Assistant), puis, dans le
+menu du navigateur, choisissez **Installer l'application** ou **Ajouter à l'écran d'accueil**.
+
 ## Accès direct dans Home Assistant
 
 La page s'ouvre depuis le panneau latéral, sans mot de passe. Pour l'ouvrir aussi par une adresse à

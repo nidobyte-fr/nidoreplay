@@ -31,6 +31,8 @@ logging.getLogger("httpx").setLevel(logging.WARNING)
 DATA = Path(os.environ.get("NIDOREPLAY_DATA", "/data"))
 ROOTS = [r for r in os.environ.get("NIDOREPLAY_ROOTS", "/media:/share").split(":") if r]
 WEB = Path(__file__).parent / "web"
+# Icônes et manifeste, qui permettent d'installer la page sur un téléphone : lisibles sans connexion.
+ASSETS = {"manifest.webmanifest": "application/manifest+json", "icon.svg": "image/svg+xml", **{p.name: "image/png" for p in WEB.glob("icon-*.png")}}
 INGRESS_PEER = "172.30.32.2"
 ADDON = bool(os.environ.get("SUPERVISOR_TOKEN"))
 PASSWORD = os.environ.get("NIDOREPLAY_PASSWORD", "")
@@ -80,7 +82,7 @@ def _allowed(request: Request) -> bool:
 
 @app.middleware("http")
 async def guard(request: Request, call_next):
-    public = request.url.path in ("/", "/api/login", "/api/health")
+    public = request.url.path in ("/", "/api/login", "/api/health") or request.url.path[1:] in ASSETS
     if not public and not _allowed(request):
         return JSONResponse({"detail": "Connexion nécessaire"}, 401)
     # Un formulaire d'un autre site ne peut pas ajouter cet en-tête.
@@ -90,7 +92,7 @@ async def guard(request: Request, call_next):
     response.headers.update({
         "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Cache-Control": "no-store",
         "Content-Security-Policy": "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; "
-                                   "connect-src 'self'; img-src 'self' data: https:; base-uri 'none'; form-action 'none'"})
+                                   "connect-src 'self'; img-src 'self' data: https:; manifest-src 'self'; base-uri 'none'; form-action 'none'"})
     if not _ingress(request):
         response.headers["X-Frame-Options"] = "DENY"
     return response
@@ -105,6 +107,13 @@ async def catalog_error(request, err):
 @app.get("/")
 def index():
     return FileResponse(WEB / "index.html", media_type="text/html")
+
+
+@app.get("/{name}", include_in_schema=False)
+def asset(name: str):
+    if name not in ASSETS:
+        raise HTTPException(404, "Page introuvable")
+    return FileResponse(WEB / name, media_type=ASSETS[name])
 
 
 @app.get("/api/health")
