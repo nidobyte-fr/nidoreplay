@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.2
+
+- Sur téléphone, les onglets passent en bas de l'écran, en icônes.
+- Heures de vérification : un champ par heure, au lieu d'une liste à taper.
+- Page installable sur un téléphone quand elle est ouverte par son accès direct en HTTPS.
+- Bouton À propos (version, licence, bibliothèques), copyright en bas de page et icône d'onglet.
+
 ## 0.3.1
 
 - Une vignette qui ne se charge pas laisse un fond neutre au lieu d'une icône d'image cassée.
