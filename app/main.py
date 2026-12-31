@@ -23,7 +23,7 @@ from pydantic import BaseModel, Field, StringConstraints
 
 from . import VERSION
 from .catalog import CHANNELS, Catalog, CatalogError, channel_support, is_extract, norm
-from .engine import OWNED, PLAYS, Engine, next_due, safe, subtitles, to_vtt
+from .engine import OWNED, Engine, next_due, safe, subtitles, to_vtt
 from .store import Store
 
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "info").upper(), format="%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%S")
@@ -242,7 +242,7 @@ def state():
         e |= {"title": item["title"], "program": item["program"], "image": item["image"], "duration": item["duration"],
               "gone": e["status"] == "fait" and not Path(e["file"]).exists()}
         if e["status"] == "fait" and not e["gone"]:
-            e |= {"key": engine.key(e["file"]), "plays": Path(e["file"]).suffix.lower() in PLAYS}
+            e["key"] = engine.key(e["file"])
     return {"version": VERSION, "subs": subs, "episodes": episodes, "current": engine.current, "checking": engine.checking, "settings": settings,
             "channels": CHANNELS, "addon": ADDON, "dev": DEV, "ready": bool(settings["folder"])}
 
@@ -467,7 +467,7 @@ def clean():
 @app.get("/api/video/{key}")
 def video(key: str):
     path = engine.video(key)
-    kind = {".webm": "video/webm", ".mov": "video/quicktime"}.get(path.suffix.lower(), "video/mp4")
+    kind = {".webm": "video/webm", ".mov": "video/quicktime", ".mkv": "video/x-matroska", ".ts": "video/mp2t", ".avi": "video/x-msvideo", ".mpg": "video/mpeg"}.get(path.suffix.lower(), "video/mp4")
     return FileResponse(path, media_type=kind, filename=path.name, content_disposition_type="inline")
 
 

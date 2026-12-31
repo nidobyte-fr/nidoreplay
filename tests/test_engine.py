@@ -294,7 +294,6 @@ def test_tout_ce_qui_occupe_le_disque_est_visible(engine, store, media):
     assert [g["name"] for g in seen["shows"]] == ["Le Feuilleton"] and seen["count"] == 3 and seen["size"] == 2003
     assert not seen["shows"][0]["followed"] and not seen["missing"] and not seen["leftovers"]
     files = {f["name"]: f for f in seen["shows"][0]["files"]}
-    assert files[old.name]["plays"] and not files["Le Feuilleton S03E09.ts"]["plays"]
     for f in files.values():
         engine.delete_video(f["key"])
     assert not show.exists() and (media / "Series").is_dir() and engine.contents()["count"] == 0

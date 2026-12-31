@@ -57,8 +57,8 @@ plus légère, avec la place occupée et la place libre. Une série y reste tant
 sans abonnement ou après un changement de dossier dans les réglages. Les vidéos déposées par un autre
 outil dans le dossier d'une de ces séries y sont aussi ; les autres dossiers ne sont pas parcourus.
 
-**Regarder** lit la vidéo dans la page, avec ses sous-titres. Les formats `.mp4`, `.m4v`, `.webm` et
-`.mov` sont proposés ; aucune conversion n'est faite, et un navigateur peut refuser certains fichiers.
+**Regarder** lit la vidéo dans la page, avec ses sous-titres. Le fichier est envoyé tel quel, sans
+conversion : c'est le navigateur qui sait, ou non, lire son format. S'il refuse, la page le dit.
 **Ouvrir à part** lit la vidéo dans un nouvel onglet.
 
 **Restes de téléchargements** n'apparaît que s'il existe des fichiers incomplets que plus aucun

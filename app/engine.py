@@ -21,7 +21,6 @@ from .catalog import CatalogError, is_extract, norm, numbering
 log = logging.getLogger("nidoreplay")
 VIDEO = {".mp4", ".mkv", ".webm", ".mov", ".ts"}
 OWNED = VIDEO | {".avi", ".m4v", ".mpg"}
-PLAYS = {".mp4", ".m4v", ".webm", ".mov"}  # formats que les navigateurs savent lire
 RETRY = 1800  # délai avant de relire un catalogue en panne
 TRIES = 3
 
@@ -293,7 +292,7 @@ class Engine:
 
     def _describe(self, f, info, tops):
         return {"path": str(f), "name": f.name, "size": info.st_size, "date": info.st_mtime, "folder": "" if f.parent in tops else f.parent.name,
-                "key": self.key(f), "plays": f.suffix.lower() in PLAYS}
+                "key": self.key(f)}
 
     def bases(self) -> list[Path]:
         """Tous les dossiers de destination utilisés, y compris ceux qui ne sont plus dans les réglages."""
