@@ -1,4 +1,5 @@
 import json
+import time
 import types
 from datetime import datetime
 
@@ -6,9 +7,9 @@ import httpx
 import pytest
 
 from app import notify
-from app.airing import Airings, same
+from app.airing import Airings, remind_at, same
 from app.catalog import CatalogError, norm
-from app.notify import KINDS, Notifier, message, public_address
+from app.notify import KINDS, Notifier, message, public_address, tv_message, when_text
 from app.store import SUB_DEFAULT
 from tests.conftest import ep
 from tests.test_engine import engine, follow, order  # noqa: F401
@@ -81,7 +82,8 @@ def test_home_assistant(notifier, store, home):
     assert names == [("mobile_app_tel", "Mon téléphone", True), ("famille", "Famille", False)]
     home.clear()
     notifier.save({"panne": ["done"], "mobile_app_tel": ["done"], "famille": ["air"]}, [], "fr")
-    notifier.handle("done", order(store, 1)["id"])  # le premier service échoue, le second reçoit quand même
+    notifier.handle("done", order(store, 1)["id"])
+    notifier.flush()  # le premier service échoue, le second reçoit quand même
     assert [c[1] for c in home] == ["/core/api/services/notify/panne", "/core/api/services/notify/mobile_app_tel"]
     assert home[1][2]["title"] == "Le Feuilleton" and home[1][2]["data"]["image"].startswith("https://")
     assert notifier.test() == (2, 1)
@@ -101,7 +103,7 @@ def test_mqtt(notifier, store):
     notifier._connected(broker, None, None, types.SimpleNamespace(is_failure=False), None)
     topics = {t: (p, retain) for t, p, retain in broker.sent}
     event = json.loads(topics["homeassistant/event/nidoreplay/programme/config"][0])
-    assert event["event_types"] == ["telecharge", "en_ligne", "bientot"] and topics["nidoreplay/etat"] == ("online", True)
+    assert event["event_types"] == ["programme", "bientot", "en_ligne", "telecharge"] and topics["nidoreplay/etat"] == ("online", True)
     assert json.loads(topics["nidoreplay/dernier"][0])["nom"] == "Le Feuilleton · S03E01 · Titre 1"
     broker.sent.clear()
     notifier.handle("done", row["id"])
@@ -142,6 +144,7 @@ def test_push(notifier, store, monkeypatch):
             raise pywebpush.WebPushException("parti", response=types.SimpleNamespace(status_code=410, text=""))
     monkeypatch.setattr(pywebpush, "webpush", webpush)
     notifier.handle("done", order(store, 1)["id"])
+    notifier.flush()
     assert len(seen) == 2 and seen[0]["body"].startswith("Episode downloaded")
     assert [d["endpoint"] for d in notifier.devices()] == ["https://push.test/un"]  # appareil parti : oublié
 
@@ -170,11 +173,11 @@ def test_passages_annonces_une_fois(store):
                       guide_row(now + 90_000, number="S01E06"), guide_row(now - 1000), guide_row(now + 600, "Autre")])
     airings = Airings(store, None)
     assert [r["start"] - now for r in airings.of(store.subs(sub)[0], now)] == [-1000, 600, 40_000, 90_000]
-    assert airings.due(300, now) == []  # trop tôt
-    assert [(r["start"] - now, r["channel"], r["series"]) for r in airings.due(900, now)] == [(600, "France 3", "Le Feuilleton")]
-    assert airings.due(900, now + 60) == []
-    assert airings.due(900, now + 39_500) == []  # rediffusion du même épisode
-    assert len(airings.due(900, now + 89_500)) == 1
+    assert airings.due("5", now) == []  # trop tôt
+    assert [(r["start"] - now, r["channel"], r["series"]) for r in airings.due("15", now)] == [(600, "France 3", "Le Feuilleton")]
+    assert airings.due("15", now + 60) == []
+    assert airings.due("15", now + 39_500) == []  # rediffusion du même épisode
+    assert len(airings.due("15", now + 89_500)) == 1
     assert [r["start"] - now for r in airings.upcoming(now)] == [600, 40_000, 90_000]
     store.sub_set(sub, enabled=0)
     assert airings.upcoming(now) == []
@@ -185,7 +188,7 @@ def test_sous_titre_identique_chaque_jour(store):
     tv(store)
     store.save_guide([guide_row(now + d * 86400, subtitle="Magazine") for d in range(3)])
     airings = Airings(store, None)
-    assert [len(airings.due(0, now + d * 86400)) for d in range(3)] == [1, 1, 1]
+    assert [len(airings.due("5", now + d * 86400)) for d in range(3)] == [1, 1, 1]
 
 
 def test_suivre_sans_telecharger(engine, store, site, catalog):  # noqa: F811
@@ -202,7 +205,7 @@ def test_suivre_sans_telecharger(engine, store, site, catalog):  # noqa: F811
 
 
 def test_annonces(notifier, store, home):
-    notifier.save({"mobile_app_tel": list(KINDS)}, list(KINDS), "fr", 10)
+    notifier.save({"mobile_app_tel": list(KINDS)}, list(KINDS), "fr", "30")
     notifier.client = Broker()
     rows = [order(store, n)["id"] for n in (1, 2, 3, 4)]
     notifier.new(rows[:2])
@@ -213,10 +216,80 @@ def test_annonces(notifier, store, home):
         job = notifier.jobs.get()
         if job:
             notifier.handle(*job)
-    assert [c[2]["message"] for c in home] == ["En ligne : S03E01 · Titre 1", "En ligne : S03E02 · Titre 2", "4 nouveautés en ligne",
-                                               "À 20:45 sur France 3 : Épisode 5"]
+    assert [c[2]["message"] for c in home] == ["2 nouveaux replays : S03E01, S03E02", "4 nouveaux replays : S03E01, S03E02, S03E03, S03E04",
+                                               "Jeudi 1 janvier à 20:45 sur France 3 : Épisode 5"]
     kinds = [json.loads(p)["event_type"] for _, p, _ in notifier.client.sent]
     assert kinds == ["en_ligne"] * 6 + ["bientot"]
+
+
+def test_telechargements_groupes(notifier, store, home):
+    notifier.save({"famille": ["done"]}, [], "fr")
+    busy = {"Le Feuilleton"}
+    notifier.expects = lambda series: series in busy
+    for n in (1, 2, 3):
+        notifier.handle("done", order(store, n)["id"])
+        notifier.flush()
+    assert not home  # d'autres épisodes de la série arrivent
+    again = Notifier(store)  # après un redémarrage
+    again.flush()
+    again.flush()
+    assert [c[2]["message"] for c in home] == ["3 nouveaux épisodes téléchargés : S03E01, S03E02, S03E03"]
+    notifier.handle("done", order(store, 4)["id"])
+    store.set("downloaded", [[e, 0] for e, _ in store.get("downloaded")])
+    notifier.flush()  # attente trop longue : annoncé quand même
+    assert home[-1][2]["message"] == "Épisode téléchargé : S03E04 · Titre 4"
+
+
+def test_autres_telechargements_attendus(engine, store):  # noqa: F811
+    row = order(store, 1)
+    assert engine.expects("Le Feuilleton") and not engine.expects("Autre")
+    store.ep_set(row["id"], next_try=time.time() + 3600)  # nouvel essai plus tard : on n'attend pas
+    assert not engine.expects("Le Feuilleton")
+
+
+def test_dates():
+    now = datetime(2027, 1, 5, 12).timestamp()
+    at = lambda day, hour: datetime(2027, 1, day, hour, 45).timestamp()  # noqa: E731
+    assert [when_text(at(d, 20), "fr", now) for d in (5, 6, 7)] == ["aujourd'hui à 20:45", "demain à 20:45", "jeudi 7 janvier à 20:45"]
+    assert when_text(at(7, 20), "en", now) == "Thursday 7 January at 20:45"
+    rows = [guide_row(at(6, 20), subtitle="Le départ") | {"series": "S"}, guide_row(at(7, 20)) | {"series": "S"}]
+    assert tv_message(rows[:1], "fr", "plan", now)[1] == "Programmé demain à 20:45 sur France 3 : Le départ"
+    assert tv_message(rows, "fr", "plan", now)[1] == "2 nouveaux épisodes programmés, le prochain demain à 20:45 sur France 3"
+
+
+def test_moment_du_rappel():
+    start = datetime(2027, 1, 7, 20, 45).timestamp()
+    seen = [datetime.fromtimestamp(remind_at(start, c)).strftime("%d %H:%M") for c in ("eve", "day", "180", "5")]
+    assert seen == ["06 19:00", "07 09:00", "07 17:45", "07 20:40"]
+    night = datetime(2027, 1, 7, 0, 30).timestamp()
+    assert datetime.fromtimestamp(remind_at(night, "day")).strftime("%d %H:%M") == "07 00:15"
+
+
+def test_nouveaux_passages_programmes(store):
+    now, day = 1_798_000_000, 86400
+    sub = tv(store)
+    airings = Airings(store, None)
+    guide = [guide_row(now + day, number="S01E01"), guide_row(now + 2 * day, number="S01E02")]
+
+    def seen(rows, at=now):
+        guide_at = store.get("guide_at", 0)
+        store.save_guide(rows)
+        store.set("guide_at", guide_at + 1)
+        return [[(r["start"] - now) // day for r in group] for group in airings.planned(at)]
+    assert seen(guide) == []  # déjà dans le guide quand on commence à suivre
+    assert seen(guide) == []
+    more = [*guide, guide_row(now + 3 * day, number="S01E03"), guide_row(now + 3 * day + 40_000, number="S01E03"), guide_row(now + 4 * day, number="S01E04")]
+    assert seen(more) == [[3, 4]]  # la rediffusion de l'épisode 3 n'est pas comptée
+    assert seen(more) == []
+    late = [r | {"start": r["start"] + 600, "number": ""} for r in more]  # la grille est décalée de dix minutes
+    assert seen(late) == []
+    store.save_sub(store.subs(sub)[0] | {"tv_title": "Autre"}, sub)
+    assert seen([guide_row(now + 5 * day, "Autre")]) == []  # autre titre suivi : on repart de zéro
+
+
+def test_reglage_de_la_version_precedente(notifier, store):
+    store.set("notify", {"ha": {"famille": ["air"]}, "mqtt": [], "lang": "fr", "minutes": 20})
+    assert notifier.config()["reminder"] == "15" and notifier.config()["ha"] == {"famille": ["air"]}
 
 
 def test_capteur_de_la_prochaine_diffusion(notifier):
@@ -240,8 +313,9 @@ def test_chaque_destination_a_son_choix(notifier, store, home, monkeypatch):
     broker = notifier.client = Broker()
     row = order(store, 1)["id"]
     show = guide_row(4_070_908_800) | {"series": "Le Feuilleton", "image": None, "sub": 7}
-    for kind, what in (("done", row), ("new", row), ("air", show)):
+    for kind, what in (("done", row), ("new", row), ("air", [show])):
         notifier.handle(kind, what)
-    assert [c[1].rsplit("/", 1)[1] for c in home] == ["mobile_app_tel", "famille", "mobile_app_tel"]
-    assert pushed == [("https://push.test/a", "En ligne : S03E01 · Titre 1")]
+    notifier.flush()
+    assert sorted(c[1].rsplit("/", 1)[1] for c in home) == ["famille", "mobile_app_tel", "mobile_app_tel"]
+    assert pushed == [("https://push.test/a", "Nouveau replay : S03E01 · Titre 1")]
     assert [json.loads(p)["event_type"] for t, p, _ in broker.sent if t.endswith("/programme")] == ["en_ligne"]

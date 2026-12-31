@@ -21,27 +21,60 @@ from .catalog import CatalogError
 log = logging.getLogger("nidoreplay")
 TIMEOUT = 10
 DEVICES = 20
-KINDS = ("done", "new", "air")  # téléchargement terminé, sortie en ligne, passage à la télé
+KINDS = ("plan", "air", "new", "done")  # passage programmé, rappel avant la télé, nouveau replay, téléchargement terminé
+EVENTS = {"plan": "programme", "air": "bientot", "new": "en_ligne", "done": "telecharge"}
+PATIENCE = 3 * 3600  # attente maximale avant d'annoncer des téléchargements groupés
+DAYS = {"fr": ("lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"),
+        "en": ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")}
+MONTHS = {"fr": ("janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"),
+          "en": ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")}
 # Contact joint aux jetons VAPID, au format mailto exigé par les services push.
 CONTACT = "mailto:nidoreplay@users.noreply.github.com"
-TEXTS = {"fr": {"done": "Épisode téléchargé", "video": "Vidéo téléchargée", "new": "En ligne", "many": "{n} nouveautés en ligne", "air": "À {at} sur {channel}", "test": "Les notifications fonctionnent."},
-         "en": {"done": "Episode downloaded", "video": "Video downloaded", "new": "Now online", "many": "{n} new videos online", "air": "At {at} on {channel}", "test": "Notifications are working."}}
+TEXTS = {"fr": {"done": "Épisode téléchargé", "video": "Vidéo téléchargée", "new": "Nouveau replay",
+                "dones": "{n} nouveaux épisodes téléchargés", "news": "{n} nouveaux replays", "plan": "Programmé {when} sur {channel}",
+                "plans": "{n} nouveaux épisodes programmés, le prochain {when} sur {channel}", "air": "{when} sur {channel}",
+                "today": "aujourd'hui", "tomorrow": "demain", "at": "{day} à {hour}", "test": "Les notifications fonctionnent."},
+         "en": {"done": "Episode downloaded", "video": "Video downloaded", "new": "New replay",
+                "dones": "{n} new episodes downloaded", "news": "{n} new replays", "plan": "Scheduled {when} on {channel}",
+                "plans": "{n} new episodes scheduled, next {when} on {channel}", "air": "{when} on {channel}",
+                "today": "today", "tomorrow": "tomorrow", "at": "{day} at {hour}", "test": "Notifications are working."}}
 
 
 def message(episode, lang="fr", kind="done"):
     """Titre et texte d'une notification : la série, puis le numéro et le titre de l'épisode."""
     item, words = json.loads(episode["data"]), TEXTS[lang]
     series = episode["series"] or item["program"]
-    number = f"S{episode['season'] or 1:02d}E{episode['episode']:02d}" if episode["episode"] else ""
+    number = number_of(episode)
     if not series:
         return item["title"][:120], words["video" if kind == "done" else kind]
     return series[:120], f"{words[kind]} : {' · '.join(x for x in (number, item['title']) if x)}"[:300]
 
 
-def air_message(row, lang="fr"):
-    """« À 20:45 sur France 3 : titre de l'épisode »."""
-    text = TEXTS[lang]["air"].format(at=datetime.fromtimestamp(row["start"]).strftime("%H:%M"), channel=row["channel"])
-    return row["series"][:120], (f"{text} : {row['subtitle']}" if row["subtitle"] else text)[:300]
+def number_of(row):
+    return f"S{row['season'] or 1:02d}E{row['episode']:02d}" if row["episode"] else ""
+
+
+def many_message(rows, lang, kind):
+    """« 3 nouveaux épisodes téléchargés : S01E01, S01E02, S01E03 »."""
+    text = TEXTS[lang][f"{kind}s"].format(n=len(rows))
+    numbers = sorted(n for n in map(number_of, rows) if n)
+    return message(rows[0], lang)[0], f"{text} : {', '.join(numbers)}" if len(numbers) == len(rows) <= 5 else text
+
+
+def when_text(start, lang, now=None):
+    """« aujourd'hui à 20:45 », « demain à 20:45 » ou « jeudi 7 janvier à 20:45 »."""
+    moment, today = datetime.fromtimestamp(start), datetime.fromtimestamp(now or time.time()).date()
+    words, gap = TEXTS[lang], (moment.date() - today).days
+    day = words["today"] if gap == 0 else words["tomorrow"] if gap == 1 else f"{DAYS[lang][moment.weekday()]} {moment.day} {MONTHS[lang][moment.month - 1]}"
+    return words["at"].format(day=day, hour=moment.strftime("%H:%M"))
+
+
+def tv_message(rows, lang="fr", kind="air", now=None):
+    """« Demain à 20:45 sur France 3 : titre de l'épisode »."""
+    row = rows[0]
+    text = TEXTS[lang]["plans" if len(rows) > 1 else kind].format(n=len(rows), when=when_text(row["start"], lang, now), channel=row["channel"])
+    text = text[0].upper() + text[1:]
+    return row["series"][:120], (f"{text} : {row['subtitle']}" if row["subtitle"] and len(rows) == 1 else text)[:300]
 
 
 def picture(episode):
@@ -69,15 +102,19 @@ class Notifier:
         self.lock = threading.RLock()
         self.stopping = False
         self.upcoming = lambda: []  # prochains passages à la télé
+        self.expects = lambda series: False  # d'autres téléchargements de cette série vont-ils suivre ?
         self.announced = None
 
     # Réglages
     def config(self):
         """Ce que chaque destination reçoit ; rien : elle est éteinte. En Docker, indiquer un broker suffit à activer MQTT."""
-        return {"ha": {}, "mqtt": list(KINDS) if os.environ.get("MQTT_HOST") else [], "lang": "fr", "minutes": 15} | (self.store.get("notify") or {})
+        kept = self.store.get("notify") or {}
+        # La 0.4.0 gardait un nombre de minutes, de 0 à 180.
+        minutes = min((5, 15, 30, 60, 180), key=lambda m: abs(m - kept.get("minutes", 15)))
+        return {"ha": {}, "mqtt": list(KINDS) if os.environ.get("MQTT_HOST") else [], "lang": "fr", "reminder": str(minutes)} | kept
 
-    def save(self, ha, use_mqtt, lang, minutes=15):
-        self.store.set("notify", {"ha": ha, "mqtt": use_mqtt, "lang": lang, "minutes": minutes})
+    def save(self, ha, use_mqtt, lang, reminder="15"):
+        self.store.set("notify", {"ha": ha, "mqtt": use_mqtt, "lang": lang, "reminder": reminder})
         self.jobs.put(None)  # le fil d'envoi connecte ou déconnecte MQTT
 
     def start(self):
@@ -94,12 +131,15 @@ class Notifier:
         self.jobs.put(("done", ep_id))
 
     def new(self, ep_ids):
-        """Sorties en ligne d'un programme suivi. Au-delà de trois d'un coup, un seul message les résume."""
-        for ep_id in ep_ids if len(ep_ids) <= 3 else [ep_ids]:
-            self.jobs.put(("new", ep_id))
+        """Nouveaux replays d'un programme suivi, dans un seul message."""
+        self.jobs.put(("new", ep_ids))
+
+    def plan(self, rows):
+        """Nouveaux passages d'un programme suivi dans le guide, dans un seul message."""
+        self.jobs.put(("plan", rows))
 
     def air(self, row):
-        self.jobs.put(("air", row))
+        self.jobs.put(("air", [row]))
 
     def _run(self):
         job = None
@@ -108,32 +148,54 @@ class Notifier:
                 self.connect()
                 if job:
                     self.handle(*job)
+                self.flush()
                 self.publish_next()
             except Exception:
                 log.exception("Notifications")
             try:
-                job = self.jobs.get(timeout=60)  # MQTT : nouvel essai chaque minute si le broker n'est pas encore là
+                job = self.jobs.get(timeout=60)  # au moins une fois par minute : broker MQTT absent, téléchargements à grouper
             except queue.Empty:
                 job = None
 
     def handle(self, kind, what):
-        if kind == "air":
-            if time.time() < what["stop"]:
-                self.send(kind, lambda lang: air_message(what, lang), f"nidoreplay-tv-{what['sub']}", picture(what))
-                self.publish(kind, "bientot", self._airing(what))
+        if kind in ("plan", "air"):
+            if time.time() < what[0]["stop"]:
+                self.send(kind, lambda lang: tv_message(what, lang, kind), f"nidoreplay-{kind}-{what[0]['sub']}", picture(what[0]))
+                for row in what:
+                    self.publish(kind, self._airing(row))
             return
         rows = [r for r in map(self.store.episode, what if isinstance(what, list) else [what]) if r]
-        if not rows:
-            return
-        row = rows[0]
-        if len(rows) > 1:
-            self.send(kind, lambda lang: (message(row)[0], TEXTS[lang]["many"].format(n=len(rows))), f"nidoreplay-{row['id']}", picture(row))
-        else:
-            self.send(kind, lambda lang: message(row, lang, kind), f"nidoreplay-{row['id']}", picture(row))
-        for r in rows:
-            self.publish(kind, "telecharge" if kind == "done" else "en_ligne", self._details(r))
-        if kind == "done" and self.client:
-            self.client.publish(f"{self.base}/dernier", json.dumps(self._details(row), ensure_ascii=False), qos=1, retain=True)
+        for row in rows:
+            self.publish(kind, self._details(row))
+        if kind == "done" and rows:
+            if self.client:
+                self.client.publish(f"{self.base}/dernier", json.dumps(self._details(rows[-1]), ensure_ascii=False), qos=1, retain=True)
+            # Le message attend les autres épisodes de la série ; gardé en base, il survit à un redémarrage.
+            self.store.set("downloaded", [*self.store.get("downloaded", []), *([r["id"], time.time()] for r in rows)])
+        elif rows:
+            self.tell(kind, rows)
+
+    def flush(self):
+        """Annonce les téléchargements terminés, une fois ceux de la même série finis."""
+        waiting = self.store.get("downloaded", [])
+        groups, left = {}, []
+        for ep_id, since in waiting:
+            row = self.store.episode(ep_id)
+            if row:
+                groups.setdefault(row["series"] or f"#{ep_id}", []).append((row, since))
+        for series, items in groups.items():
+            if self.expects(series) and time.time() - items[0][1] < PATIENCE:
+                left += [[row["id"], since] for row, since in items]
+        if left != waiting:
+            self.store.set("downloaded", left)  # avant l'envoi : jamais deux fois le même message
+            held = {ep_id for ep_id, _ in left}
+            for items in groups.values():
+                if items[0][0]["id"] not in held:
+                    self.tell("done", [row for row, _ in items])
+
+    def tell(self, kind, rows):
+        words = (lambda lang: message(rows[0], lang, kind)) if len(rows) == 1 else (lambda lang: many_message(rows, lang, kind))
+        self.send(kind, words, f"nidoreplay-{kind}-{rows[-1]['id']}", picture(rows[-1]))
 
     def send(self, kind, words, tag, image):
         """Envoie à chaque destination qui veut ce type d'annonce. `words` donne le titre et le texte dans une langue. Un canal en panne n'empêche pas les autres."""
@@ -303,7 +365,7 @@ class Notifier:
         return {
             f"homeassistant/event/{self.base}/programme/config": shared | {
                 "name": "Programme suivi", "unique_id": f"{self.base}_programme", "icon": "mdi:television-play",
-                "state_topic": f"{self.base}/programme", "event_types": ["telecharge", "en_ligne", "bientot"]},
+                "state_topic": f"{self.base}/programme", "event_types": list(EVENTS.values())},
             f"homeassistant/sensor/{self.base}/dernier/config": shared | {
                 "name": "Dernier épisode téléchargé", "unique_id": f"{self.base}_dernier", "icon": "mdi:television-classic",
                 "state_topic": f"{self.base}/dernier", "value_template": "{{ value_json.nom }}", "json_attributes_topic": f"{self.base}/dernier"},
@@ -329,7 +391,7 @@ class Notifier:
     def _details(row):
         item = json.loads(row["data"])
         series = row["series"] or item["program"]
-        number = f"S{row['season'] or 1:02d}E{row['episode']:02d}" if row["episode"] else ""
+        number = number_of(row)
         return {"nom": " · ".join(x for x in (series, number, item["title"]) if x)[:250], "serie": series, "titre": item["title"],
                            "saison": row["season"], "episode": row["episode"], "diffusion": row["day"], "fichier": row["file"],
                            "taille": row["size"], "image": picture(row)}
@@ -340,10 +402,10 @@ class Notifier:
         return {"serie": row["series"], "titre": row["subtitle"] or row["title"], "chaine": row["channel"], "debut": moment[0], "fin": moment[1],
                 "numero": row["number"], "image": picture(row)}
 
-    def publish(self, kind, event, details):
+    def publish(self, kind, details):
         if self.client and kind in self.config()["mqtt"]:
             # L'événement n'est pas retenu par le broker : un redémarrage ne doit pas l'annoncer à nouveau.
-            self.client.publish(f"{self.base}/programme", json.dumps({"event_type": event} | details, ensure_ascii=False), qos=1)
+            self.client.publish(f"{self.base}/programme", json.dumps({"event_type": EVENTS[kind]} | details, ensure_ascii=False), qos=1)
 
     def publish_next(self):
         """Capteur de la prochaine diffusion, avec les dix suivantes en attribut. Publié seulement s'il change."""

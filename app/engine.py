@@ -161,7 +161,8 @@ class Engine:
         self.on_done = lambda ep_id: None
         self.on_new = lambda ep_ids: None
         self.on_air = lambda row: None
-        self.lead = lambda: 900
+        self.on_plan = lambda rows: None
+        self.reminder = lambda: "15"
         self.airings = Airings(store, lambda: self.catalog)
 
     def start(self):
@@ -554,7 +555,9 @@ class Engine:
             return
         if time.time() - self.airings.tried > GUIDE_RETRY:
             self.airings.refresh()
-        for row in self.airings.due(self.lead()):
+        for rows in self.airings.planned():
+            self.on_plan(rows)
+        for row in self.airings.due(self.reminder()):
             self.on_air(row)
 
     # Téléchargements
@@ -564,6 +567,12 @@ class Engine:
         rows = self.store.rows("SELECT * FROM episodes WHERE status='attente' AND next_try<=? AND (urgent=1 OR ?) "
                                "ORDER BY urgent DESC, day IS NULL, day, episode, id LIMIT 1", now.timestamp(), int(open_))
         return rows[0] if rows else None
+
+    def expects(self, series) -> bool:
+        """D'autres épisodes de cette série vont-ils être téléchargés dans la foulée ?"""
+        open_ = in_window(self.store.settings()["window"], datetime.now())
+        return bool(self.store.rows("SELECT 1 FROM episodes WHERE series=? AND (status='encours' OR (status='attente' AND next_try<=? AND "
+                                    "(urgent=1 OR ?))) LIMIT 1", series, time.time(), int(open_)))
 
     def _download(self):
         while not self.stopping:

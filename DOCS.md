@@ -90,8 +90,8 @@ Un épisode supprimé, ici ou directement dans le dossier, n'est pas télécharg
 Un abonnement fait une ou plusieurs de ces trois choses :
 
 - **Télécharger les nouveaux épisodes** ;
-- **M'avertir d'une nouvelle sortie en ligne** ;
-- **M'avertir avant un passage à la télé**, 15 minutes avant par défaut (Réglages > Notifications).
+- **M'avertir des nouveaux replays** ;
+- **M'avertir des passages à la télé** : quand un nouvel épisode est programmé, et par un rappel.
 
 Depuis **Replays**, ouvrez un programme puis **Être averti**. Depuis **Programme TV**, ouvrez une émission
 puis **Suivre** : c'est possible sur toutes les chaînes du guide, mais seulement pour les passages à la télé.
@@ -104,9 +104,20 @@ donne de quoi la reconnaître.
 ## Notifications
 
 Dans **Réglages > Notifications**, un tableau dit qui reçoit quoi. Chaque ligne est une destination, chaque
-colonne un type d'annonce : **Téléchargé** (tout téléchargement terminé), **En ligne** et **Avant la télé**
-(selon les cases d'avertissement de vos abonnements). Rien n'est envoyé par défaut. **Envoyer un essai**
-vérifie les notifications des appareils et de Home Assistant.
+colonne un type d'annonce. Rien n'est envoyé par défaut. **Envoyer un essai** vérifie les notifications des
+appareils et de Home Assistant.
+
+| Annonce | Quand | Pour |
+|---|---|---|
+| **Programmé** | un nouveau passage apparaît dans le guide, relu une fois par jour | abonnements avertis des passages à la télé |
+| **Rappel télé** | la veille à 19 h, le jour même à 9 h, ou de 5 minutes à 3 heures avant | les mêmes |
+| **Replay** | un nouveau replay est en ligne | abonnements avertis des nouveaux replays |
+| **Téléchargé** | les épisodes sont dans votre dossier | tous les téléchargements |
+
+Plusieurs épisodes d'un même programme tiennent dans un seul message. Les téléchargements d'une série sont
+annoncés quand il n'en reste plus à prendre, au plus tard après trois heures. Ce qui est déjà dans le guide
+quand vous commencez à suivre un programme n'est pas annoncé comme nouveau. Une émission quotidienne donne
+environ un message **Programmé** par jour, puisque le guide avance d'un jour à la fois.
 
 - **Cet appareil** : notification du navigateur, même quand la page est fermée. La page doit être
   ouverte en HTTPS, de préférence par son accès direct. Sur iPhone et iPad, ajoutez-la d'abord à l'écran
@@ -123,7 +134,7 @@ Microsoft), chiffrées. L'image est chargée depuis le site de la chaîne.
 
 | Entité | Contenu | Sujet |
 |---|---|---|
-| Événement **Programme suivi** | `telecharge`, `en_ligne` ou `bientot`, avec les détails en attributs | `nidoreplay/programme` |
+| Événement **Programme suivi** | `programme`, `bientot`, `en_ligne` ou `telecharge`, un par épisode, avec les détails en attributs | `nidoreplay/programme` |
 | Capteur **Dernier épisode téléchargé** | nom, fichier et taille | `nidoreplay/dernier` |
 | Capteur **Prochaine diffusion** | date et heure, chaîne et titre ; les dix prochaines dans l'attribut `a_venir` | `nidoreplay/prochaine` |
 

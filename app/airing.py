@@ -6,6 +6,7 @@ import logging
 import re
 import threading
 import time
+from datetime import datetime, timedelta
 
 from .catalog import CatalogError, norm
 
@@ -14,6 +15,17 @@ FRESH = 20 * 3600  # le guide est relu une fois par jour
 RETRY = 1800
 LATE = 300  # un passage commencé depuis plus longtemps n'est plus annoncé
 KEEP = 8 * 86400
+MOVED = 3 * 3600  # un passage décalé dans le guide n'est pas une nouveauté
+# Moment du rappel : minutes avant, « day » (le matin même, à 9 h) ou « eve » (la veille, à 19 h)
+REMINDERS = ("5", "15", "30", "60", "180", "day", "eve")
+
+
+def remind_at(start, choice) -> float:
+    if choice not in ("day", "eve"):
+        return start - int(choice) * 60
+    begins = datetime.fromtimestamp(start)
+    moment = begins.replace(hour=9, minute=0) if choice == "day" else (begins - timedelta(days=1)).replace(hour=19, minute=0)
+    return min(moment.timestamp(), start - 900)  # émission de la nuit : au plus tard un quart d'heure avant
 
 
 def title_of(sub) -> str:
@@ -80,8 +92,36 @@ class Airings:
                 out += [row | {"series": sub["name"], "image": sub["image"]} for row in self.of(sub, now) if row["start"] > now]
         return sorted(out, key=lambda r: r["start"])
 
-    def due(self, lead, now=None) -> list[dict]:
-        """Passages à annoncer maintenant, `lead` secondes avant. Chacun ne sort qu'une fois, rediffusions écartées."""
+    def planned(self, now=None) -> list[list[dict]]:
+        """Passages apparus dans le guide depuis la dernière fois, groupés par programme suivi.
+
+        Ce qui y est déjà quand on commence à suivre un programme n'est pas une nouveauté."""
+        now = now or time.time()
+        before = self.store.get("planned", {})
+        after, out = {}, []
+        for sub in self.store.subs():
+            if not (sub["enabled"] and sub["alert_tv"]):
+                continue
+            known, title = before.get(str(sub["id"])), title_of(sub)
+            first = not known or known["title"] != title
+            seen = [] if first else [t for t in known["seen"] if now - t["start"] < KEEP]
+            fresh = []
+            for row in self.of(sub, now):
+                if row["start"] <= now or any(abs(t["start"] - row["start"]) < 60 for t in seen):
+                    continue
+                moved = any(t["channel"] == row["channel"] and abs(t["start"] - row["start"]) < MOVED for t in seen)
+                if not (first or moved or any(self._again(t, row) for t in seen)):
+                    fresh.append(row | {"series": sub["name"], "image": sub["image"], "sub": sub["id"]})
+                seen.append({k: row[k] for k in ("start", "channel", "number", "subtitle")})
+            after[str(sub["id"])] = {"title": title, "seen": seen}
+            if fresh:
+                out.append(fresh)
+        if after != before:
+            self.store.set("planned", after)
+        return out
+
+    def due(self, choice, now=None) -> list[dict]:
+        """Passages à rappeler maintenant, au moment choisi. Chacun ne sort qu'une fois, rediffusions écartées."""
         now = now or time.time()
         told = [t for t in self.store.get("aired", []) if now - t["start"] < KEEP]
         out = []
@@ -90,8 +130,8 @@ class Airings:
                 continue
             mine = [t for t in told if t["sub"] == sub["id"]]
             for row in self.of(sub, now):
-                if row["start"] - lead > now:
-                    break
+                if remind_at(row["start"], choice) > now:
+                    continue
                 if now - row["start"] > LATE or any(t["start"] == row["start"] for t in mine):
                     continue
                 again = any(self._again(t, row) for t in mine)
@@ -109,4 +149,4 @@ class Airings:
         if re.search(r"E\d", row["number"] or "", re.I):
             return told["number"] == row["number"]
         # Un sous-titre peut être le même chaque jour : il ne désigne une rediffusion que dans la journée.
-        return bool(row["subtitle"]) and told["subtitle"] == row["subtitle"] and row["start"] - told["start"] < 20 * 3600
+        return bool(row["subtitle"]) and told["subtitle"] == row["subtitle"] and abs(row["start"] - told["start"]) < 20 * 3600

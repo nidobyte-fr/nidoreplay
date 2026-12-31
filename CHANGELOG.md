@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.1
+
+- Passages à la télé : soyez averti dès qu'un nouvel épisode est programmé, dans un seul message par
+  programme.
+- Rappel télé au choix : la veille, le matin même, ou de 5 minutes à 3 heures avant.
+- Téléchargements annoncés en un seul message par série : « 3 nouveaux épisodes téléchargés ».
+- Dates en clair dans les messages : « demain à 20:45 », « jeudi 7 janvier à 20:45 ».
+- MQTT : nouveau type `programme` pour un passage qui apparaît dans le guide.
+
 ## 0.4.0
 
 - Suivre un programme sans le télécharger : soyez averti d'une nouvelle sortie en ligne, avant un passage

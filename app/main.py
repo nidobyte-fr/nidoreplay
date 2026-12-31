@@ -23,7 +23,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field, StringConstraints
 
 from . import VERSION
-from .airing import same
+from .airing import REMINDERS, same
 from .catalog import CHANNELS, Catalog, CatalogError, channel_support, is_extract, norm
 from .engine import OWNED, Engine, next_due, safe, subtitles, to_vtt
 from .notify import Notifier
@@ -61,8 +61,9 @@ async def lifespan(_app):
     engine = Engine(store, catalog, DATA, ROOTS)
     catalog.sources["arte"].playlist = engine.playlist
     notifier = Notifier(store, DEV)
-    engine.on_done, engine.on_new, engine.on_air = notifier.episode, notifier.new, notifier.air
-    engine.lead = lambda: notifier.config()["minutes"] * 60
+    engine.on_done, engine.on_new, engine.on_plan, engine.on_air = notifier.episode, notifier.new, notifier.plan, notifier.air
+    engine.reminder = lambda: notifier.config()["reminder"]
+    notifier.expects = engine.expects
     notifier.upcoming = engine.airings.upcoming
     if os.environ.get("NIDOREPLAY_NO_WORKER") != "1":
         engine.start()
@@ -542,13 +543,13 @@ def save_settings(body: Settings):
 
 
 # --- Notifications ------------------------------------------------------------------
-Kind = Literal["done", "new", "air"]
+Kind = Literal["plan", "air", "new", "done"]
 
 
 class Notifications(BaseModel):
     ha: dict[Annotated[str, StringConstraints(pattern=r"^[a-z0-9_]{1,100}$")], list[Kind]] = Field({}, max_length=50)
     mqtt: list[Kind]
-    minutes: int = Field(15, ge=0, le=180)
+    reminder: Literal[REMINDERS] = "15"
     lang: Literal["fr", "en"] = "fr"
 
 
@@ -557,7 +558,7 @@ class Device(BaseModel):
     p256dh: str = Field(max_length=200, pattern=r"^[A-Za-z0-9_=-]+$")
     auth: str = Field(max_length=100, pattern=r"^[A-Za-z0-9_=-]+$")
     lang: Literal["fr", "en"] = "fr"
-    kinds: list[Kind] = ["done", "new", "air"]
+    kinds: list[Kind] = ["plan", "air", "new", "done"]
 
 
 class Endpoint(BaseModel):
@@ -573,13 +574,13 @@ def notifications():
         except (httpx.HTTPError, ValueError) as err:
             logging.warning("Services notify : %s", type(err).__name__)
             error = "Home Assistant ne répond pas"
-    return {"ha": config["ha"], "services": services, "error": error, "minutes": config["minutes"], "mqtt": config["mqtt"], "broker": notifier.connected() or bool(notifier.broker()),
+    return {"ha": config["ha"], "services": services, "error": error, "reminder": config["reminder"], "mqtt": config["mqtt"], "broker": notifier.connected() or bool(notifier.broker()),
             "connected": notifier.connected(), "devices": [{"endpoint": d["endpoint"], "kinds": d["kinds"]} for d in notifier.devices()], "key": notifier.push_key()}
 
 
 @app.put("/api/notifications")
 def save_notifications(body: Notifications):
-    notifier.save({s: kinds for s, kinds in body.ha.items() if kinds}, body.mqtt, body.lang, body.minutes)
+    notifier.save({s: kinds for s, kinds in body.ha.items() if kinds}, body.mqtt, body.lang, body.reminder)
     return {"ok": True}
 
 
