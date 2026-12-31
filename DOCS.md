@@ -54,6 +54,12 @@ Les vidéos sont toujours enregistrées en `.mp4`. L'image et le son ne sont pas
 qualité de la chaîne. Si elle propose plusieurs encodages à la même définition, H.264 et AAC sont
 choisis, car ce sont les plus largement lus.
 
+La liste se trie par date de téléchargement, titre, date de diffusion, taille ou état ; la flèche inverse
+l'ordre. Ce qui est en cours ou en attente reste en tête. Les 200 lignes les plus récentes sont affichées.
+
+Vous pouvez déplacer ou renommer une vidéo dans le dossier de sa série : elle est retrouvée par son nom,
+sinon par son numéro d'épisode, sa date ou son titre. Ailleurs, elle est indiquée **Fichier introuvable**.
+
 ## Mes vidéos
 
 Cet onglet montre tout ce que NidoReplay a rangé sur le disque, série par série, de la plus lourde à la

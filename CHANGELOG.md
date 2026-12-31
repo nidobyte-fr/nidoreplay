@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.5
+
+- Une vidéo déplacée ou renommée dans le dossier de sa série est retrouvée, au lieu d'être annoncée supprimée.
+- Partage réseau absent : « Dossier inaccessible » au lieu de « Fichier supprimé ».
+- Téléchargements : tri par date de téléchargement, titre, date de diffusion, taille ou état.
+
 ## 0.3.4
 
 - La page s'ouvre sur les replays : dernières vidéos de toutes les chaînes, jour par jour.

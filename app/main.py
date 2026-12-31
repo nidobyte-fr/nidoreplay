@@ -234,14 +234,15 @@ def state():
     for s in subs:
         due = next_due(s["times"] or settings["times"], s["days"], now) if s["enabled"] else None
         s |= {"counts": counts.get(s["id"], {}), "next": due.timestamp() if due else None}
-    episodes = store.rows("""SELECT id, sub_id, data, series, season, episode, day, status, urgent, message, file, size, next_try, updated FROM episodes
+    episodes = store.rows("""SELECT id, sub_id, data, folder, series, season, episode, day, status, urgent, message, file, size, next_try, updated FROM episodes
                              WHERE status NOT IN ('ignore', 'supprime') ORDER BY CASE status WHEN 'encours' THEN 0 WHEN 'attente' THEN 1 ELSE 2 END,
                              CASE status WHEN 'attente' THEN -urgent ELSE -updated END, day LIMIT 200""")
     for e in episodes:
+        place = engine.whereabouts(e) if e["status"] == "fait" else ""
         item = json.loads(e.pop("data"))
         e |= {"title": item["title"], "program": item["program"], "image": item["image"], "duration": item["duration"],
-              "gone": e["status"] == "fait" and not Path(e["file"]).exists()}
-        if e["status"] == "fait" and not e["gone"]:
+              "gone": place == "gone", "away": place == "away"}
+        if e["status"] == "fait" and not place:
             e["key"] = engine.key(e["file"])
     return {"version": VERSION, "subs": subs, "episodes": episodes, "current": engine.current, "checking": engine.checking, "settings": settings,
             "channels": CHANNELS, "addon": ADDON, "dev": DEV, "ready": bool(settings["folder"])}

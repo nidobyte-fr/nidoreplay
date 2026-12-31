@@ -330,3 +330,35 @@ def test_sous_titres_pour_le_navigateur(tmp_path):
     (tmp_path / "a.fr.srt").touch()
     assert subtitles(tmp_path / "a.mp4").name == "a.fr.srt"
     assert to_vtt("1\r\n00:00:01,500 --> 00:00:02,000\r\nOui, 1,500\r\n") == "WEBVTT\n\n1\n00:00:01.500 --> 00:00:02.000\nOui, 1,500\n"
+
+
+def test_fichier_deplace_retrouve(engine, store, media):
+    row = order(store, 1)
+    engine.fetch(row)
+    done = store.episode(row["id"])
+    old = Path(done["file"])
+    show = media / "Series" / "Le Feuilleton"
+    new = show / "Saison 3" / old.name
+    new.parent.mkdir()
+    old.rename(new)  # déplacé
+    assert engine.whereabouts(done) == "" and done["file"] == str(new)
+    assert store.episode(row["id"])["file"] == str(new) and store.episode(row["id"])["updated"] == done["updated"]
+    renamed = show / "Le Feuilleton 3x01.mp4"
+    new.rename(renamed)  # renommé
+    assert engine.whereabouts(done) == "" and done["file"] == str(renamed)
+    renamed.unlink()
+    assert engine.whereabouts(done) == "gone"
+    (media / "Series").rename(media / "Debranche")
+    assert engine.whereabouts(done) == "away"
+
+
+def test_ancien_sous_dossier_en_double(engine, store, media):
+    """Le dossier choisi porte le nom de la série et le fichier a quitté le sous-dossier du même nom."""
+    show = media / "Series" / "le feuilleton"
+    (show / "Season 03").mkdir(parents=True)
+    name = "Le Feuilleton - S03E01 - Titre 1.mp4"
+    (show / "Season 03" / name).touch()
+    row = order(store, 1)
+    store.ep_set(row["id"], status="fait", folder=str(show), file=str(show / "Le Feuilleton" / "Season 03" / name))
+    seen = store.episode(row["id"])
+    assert engine.whereabouts(seen) == "" and seen["file"] == str(show / "Season 03" / name)

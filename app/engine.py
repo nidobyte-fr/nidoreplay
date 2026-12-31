@@ -155,6 +155,7 @@ class Engine:
         self.checking: str = ""
         self.stopping = False
         self.keys: dict[str, str] = {}
+        self.looked: dict[int, float] = {}
 
     def start(self):
         for target in (self._schedule, self._download):
@@ -334,7 +335,7 @@ class Engine:
                 file = self.folder(row["file"])
             except CatalogError:
                 continue
-            home = next((p for p in file.parents if norm(name) and norm(p.name) == norm(name)), None)
+            home = next((p for p in file.parents if norm(name) and norm(p.name) == norm(name) and p.is_dir()), None)
             if not home:
                 add(file.parent, name or file.parent.name, [file])
             elif str(home) not in groups:
@@ -386,6 +387,41 @@ class Engine:
             self._drop(self.folder(row["folder"] or self.store.settings()["folder"]) / ".nidoreplay" / str(row["id"]))
         except CatalogError:
             pass
+
+    def whereabouts(self, row) -> str:
+        """Où est le fichier d'un épisode téléchargé : "" (à sa place, ou retrouvé), "away" (dossier injoignable) ou "gone"."""
+        file = Path(row["file"])
+        if file.exists():
+            return ""
+        folder = row["folder"] or self.store.settings()["folder"]
+        if folder and not Path(folder).is_dir():
+            return "away"
+        # Parcourir un partage réseau est lent, et la page se rafraîchit souvent : une recherche toutes les cinq minutes au plus.
+        if time.time() - self.looked.get(row["id"], 0) < 300:
+            return "gone"
+        self.looked[row["id"]] = time.time()
+        found = self._find(row, file, folder)
+        if not found:
+            return "gone"
+        log.info("Déplacé : %s est maintenant %s", file, found)
+        # Sans passer par ep_set : la date de téléchargement ne change pas.
+        self.store.run("UPDATE episodes SET file=? WHERE id=? AND file=?", str(found), row["id"], row["file"])
+        row["file"] = str(found)
+        self.looked.pop(row["id"], None)
+        return ""
+
+    def _find(self, row, file, folder):
+        """Fichier déplacé ou renommé dans le dossier de sa série : même nom, sinon même épisode."""
+        item = json.loads(row["data"])
+        name = row["series"] or item["program"]
+        shows = [Path(folder), *(p for p in file.parents if norm(name) and norm(p.name) == norm(name) and p.is_dir())]
+        taken = {r["file"] for r in self.store.rows("SELECT file FROM episodes WHERE status='fait' AND id<>?", row["id"])}
+        try:
+            files = [f for show in shows if str(show) != "." for f in owned(self.folder(show), name) if str(f) not in taken]
+        except CatalogError:
+            return None
+        item |= {"season": row["season"], "episode": row["episode"], "day": row["day"]}
+        return next((f for f in files if f.name == file.name), None) or next((f for f in files if has([f.stem], item, name)), None)
 
     def video(self, key) -> Path:
         if key not in self.keys:  # après un redémarrage
