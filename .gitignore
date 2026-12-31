@@ -1,0 +1,10 @@
+# Caches Python et de tests
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Installation locale : environnement, réglages, données
+.venv/
+.env
+data/
+media/

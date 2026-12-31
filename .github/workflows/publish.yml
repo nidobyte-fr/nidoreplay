@@ -1,0 +1,127 @@
+name: Tests et publication
+
+# Sur dev : tous les essais, puis, si le numéro de version est nouveau, l'image sur
+# GHCR et la version sur GitHub, en préversion. Une version publiée n'est jamais refaite.
+# Sur main : la version correspondante devient la version stable.
+
+on:
+  push:
+    branches: [dev, main]
+
+concurrency:
+  group: publication
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: ghcr.io/nidobyte-fr/nidoreplay
+
+jobs:
+  tests:
+    uses: ./.github/workflows/tests.yml
+
+  version:
+    name: Lire la version
+    needs: tests
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      published: ${{ steps.version.outputs.published }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's/^VERSION = "\(.*\)"/\1/p' app/__init__.py)
+          published=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate -q ".[] | select(.tag_name == \"v$version\") | .tag_name" | wc -l)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "published=$published" >> "$GITHUB_OUTPUT"
+          echo "::notice::Version $version, déjà publiée : $published"
+
+  # Un seul paquet GHCR : chaque architecture y est envoyée sans étiquette, puis
+  # l'étiquette de version les réunit. Rien n'est visible avant la dernière étape.
+  build:
+    name: Image ${{ matrix.arch }}
+    needs: version
+    if: github.ref_name == 'dev' && needs.version.outputs.published == '0'
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      packages: write # GHCR
+    strategy:
+      matrix:
+        include:
+          - { arch: amd64, os: ubuntu-latest }
+          - { arch: arm64, os: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@v7
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker buildx create --use
+          docker buildx build . --platform "linux/${{ matrix.arch }}" --provenance=false \
+            --build-arg BUILD_VERSION="$VERSION" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.version=$VERSION" --label "org.opencontainers.image.licenses=MIT" \
+            --output "type=image,name=$IMAGE,push-by-digest=true,name-canonical=true,push=true" --metadata-file build.json
+          jq -er '."containerimage.digest"' build.json > "${{ matrix.arch }}.txt"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: digest-${{ matrix.arch }}
+          path: ${{ matrix.arch }}.txt
+
+  manifest:
+    name: Image commune aux deux architectures
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write # GHCR
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: digest-*
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          if docker buildx imagetools inspect "$IMAGE:$VERSION" >/dev/null 2>&1; then echo "::notice::$IMAGE:$VERSION existe déjà, non refaite"; exit 0; fi
+          docker buildx imagetools create --tag "$IMAGE:$VERSION" \
+            --annotation "index:org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            "$IMAGE@$(cat amd64.txt)" "$IMAGE@$(cat arm64.txt)"
+          docker buildx imagetools inspect "$IMAGE:$VERSION"
+
+  release:
+    name: Version GitHub
+    needs: [version, manifest]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # création de l'étiquette et de la version
+    steps:
+      - uses: actions/checkout@v7
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          awk -v v="## $VERSION" '$0 == v {on=1; next} /^## / {on=0} on' CHANGELOG.md > notes.md
+          test -s notes.md || { echo "::error::pas d'entrée $VERSION dans CHANGELOG.md"; exit 1; }
+          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "NidoReplay $VERSION" --notes-file notes.md --prerelease
+
+  stable:
+    name: Version stable
+    needs: version
+    if: github.ref_name == 'main' && needs.version.outputs.published != '0'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # préversion vers version stable
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release edit "v${{ needs.version.outputs.version }}" --prerelease=false --latest
