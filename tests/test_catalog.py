@@ -1,9 +1,10 @@
 import gzip
+import time
 from datetime import datetime, timezone
 
 import pytest
 
-from app.catalog import CatalogError, channel_support, numbering, parse_guide
+from app.catalog import CatalogError, FranceTV, channel_support, clean, numbering, parse_guide
 
 
 def test_numerotation():
@@ -51,3 +52,26 @@ def test_guide():
     rows = parse_guide(gzip.compress(xml.encode()), now=datetime(2026, 12, 27, 12, tzinfo=timezone.utc))
     assert [(r["channel"], r["title"], r["subtitle"]) for r in rows] == [("France 3 HD", "Le Feuilleton", "Suite")]
     assert [channel_support(c) for c in ("France 3 HD", "Arte", "TF1", "TF1 Séries Films", "W9", "CNews")] == ["replay", "replay", "drm", "drm", "drm", "non"]
+
+
+class Page:
+    def __init__(self, text):
+        self.text = text
+
+    def get(self, *_args, **_more):
+        return self.text.encode()
+
+
+def test_secours_par_la_page_du_site():
+    card = '<a class="c" href="/france-3/le-feuilleton/{0}"><span>S3 E5 - Titre</span><span>25 min</span></a>'
+    page = card.format("123-titre.html") + card.format("124-autre.html?x=1") + '<a href="/france-3/autre/9-non.html">Non</a><a href="/x">'
+    [only] = FranceTV(Page(page))._site("france-3_le-feuilleton", 0)
+    assert (only["id"], only["season"], only["episode"], only["title"]) == ("123", 3, 5, "Titre")
+
+
+def test_page_piegee_lue_rapidement():
+    start = time.monotonic()
+    for piece in ("<", "<a ", '<a href="/x/y/', '<a href="/x/y/1-a.html">', '<a href="/x/y/1-a/2-b/', "<span>"):
+        FranceTV(Page(piece * 100_000))._site("x_y", 0)
+        clean(piece * 100_000)
+    assert time.monotonic() - start < 5

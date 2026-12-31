@@ -63,6 +63,12 @@ def test_ingress_sans_mot_de_passe(addon, monkeypatch):
     assert not main._allowed(seen)  # en Docker, cette adresse ne prouve rien
 
 
+def test_repere_de_la_branche_dev(user, monkeypatch):
+    assert user.get("/api/state").json()["dev"] is False
+    monkeypatch.setattr(main, "DEV", True)
+    assert user.get("/api/state").json()["dev"] is True
+
+
 def test_installable_sans_connexion(client):
     manifest = client.get("/manifest.webmanifest")
     assert manifest.headers["content-type"].startswith("application/manifest+json")

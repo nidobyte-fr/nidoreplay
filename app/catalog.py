@@ -46,6 +46,9 @@ FULL = {"integrale", "unitaire", ""}  # le reste : extraits, résumés, bandes-a
 log = logging.getLogger("nidoreplay")
 
 
+# Aucun motif ne franchit un « < » : le temps de lecture reste proportionnel à la taille de la page.
+ANCHOR = re.compile(r"<(/?)a\b([^<>]{0,2000})>", re.I)
+CARD = re.compile(r'href="(?:https://www\.france\.tv)?(/[^"?#]{0,500}/(\d{1,12})-([^/"?#]{1,300})\.html)"')
 EXTRACT = re.compile(r" (bandes? annonces?|teasers?|trailers?|extraits?|making of) ")
 
 
@@ -59,7 +62,16 @@ def norm(text) -> str:
 
 
 def clean(text) -> str:
-    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", str(text or "")))).strip()
+    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^<>]+>", " ", str(text or "")))).strip()
+
+
+def links(page):
+    """Liens d'une page : (attributs, contenu). Une seule lecture, sans retour en arrière, quelle que soit la page."""
+    opened = None
+    for tag in ANCHOR.finditer(page):
+        if opened:
+            yield opened[2], page[opened.end():tag.start()]
+        opened = None if tag[1] else tag
 
 
 def integer(value):
@@ -241,11 +253,14 @@ class FranceTV:
         """Secours : les cartes de la page du programme sur france.tv."""
         page = self.http.get(f"{FTV_SITE}/{ref.replace('_', '/')}/", ttl=ttl).decode("utf-8", "replace")
         out = {}
-        for m in re.finditer(r'<a\b[^>]*href="(?:https://www\.france\.tv)?(/[^"?#]*/(\d+)-([^/"?#]+)\.html)"[^>]*>(.*?)</a>', page, re.S):
-            path, vid, slug, body = m.groups()
+        for attributes, body in links(page):
+            m = CARD.search(attributes)
+            if not m:
+                continue
+            path, vid, slug = m.groups()
             if not path.startswith(f"/{ref.replace('_', '/')}/"):
                 continue
-            texts = [t for t in (clean(s) for s in re.findall(r"<span[^>]*>([^<]*)</span>", body)) if t]
+            texts = [t for t in (clean(s) for s in re.findall(r"<span[^<>]*>([^<]*)</span>", body)) if t]
             named = next((t for t in texts if numbering(t)[0]), None) or slug.replace("-", " ").capitalize()
             season, episode, title = numbering(named)
             out[vid] = video("francetv", vid, title or named, FTV_SITE + path, season=season, episode=episode)

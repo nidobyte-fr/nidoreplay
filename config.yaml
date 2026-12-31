@@ -1,4 +1,4 @@
-name: "NidoReplay"
+name: "NidoReplay (dev)"
 version: "0.3.2"
 slug: "nidoreplay"
 image: "ghcr.io/nidobyte-fr/nidoreplay"
@@ -18,11 +18,15 @@ boot: auto
 ingress: true
 ingress_port: 8099
 panel_icon: mdi:television-play
-panel_title: "NidoReplay"
+panel_title: "NidoReplay (dev)"
 ports:
   8099/tcp: null
 ports_description:
   8099/tcp: "Page web en accès direct (demande admin_password)"
+
+# Seulement sur la branche dev : affiche le repère « DEV » dans la page.
+environment:
+  NIDOBYTE_BRANCH: "dev"
 
 # Dossiers de destination, dont les stockages réseau ajoutés dans Home Assistant.
 map:

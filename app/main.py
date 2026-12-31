@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import hmac
 import json
@@ -35,6 +36,8 @@ WEB = Path(__file__).parent / "web"
 ASSETS = {"manifest.webmanifest": "application/manifest+json", "icon.svg": "image/svg+xml", **{p.name: "image/png" for p in WEB.glob("icon-*.png")}}
 INGRESS_PEER = "172.30.32.2"
 ADDON = bool(os.environ.get("SUPERVISOR_TOKEN"))
+# L'image est la même sur dev et main : la configuration de dev annonce la branche.
+DEV = os.environ.get("NIDOBYTE_BRANCH") == "dev"
 PASSWORD = os.environ.get("NIDOREPLAY_PASSWORD", "")
 
 store: Store
@@ -65,8 +68,15 @@ async def lifespan(_app):
 app = FastAPI(title="NidoReplay", version=VERSION, lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
 
+@functools.lru_cache(maxsize=1)
+def _signature(key: str, password: str) -> str:
+    # Calcul volontairement lent, fait une seule fois : un cookie volé n'aide pas à retrouver le mot de passe.
+    return hashlib.scrypt(password.encode(), salt=bytes.fromhex(key), n=2**14, r=8, p=1, dklen=32).hex()
+
+
 def _cookie() -> str:
-    return hmac.new(bytes.fromhex(store.get("cookie_key")), hashlib.sha256(PASSWORD.encode()).digest(), hashlib.sha256).hexdigest()
+    # Le mot de passe entre dans la signature : le changer déconnecte tout le monde.
+    return _signature(store.get("cookie_key"), PASSWORD)
 
 
 def _ingress(request: Request) -> bool:
@@ -111,9 +121,11 @@ def index():
 
 @app.get("/{name}", include_in_schema=False)
 def asset(name: str):
-    if name not in ASSETS:
-        raise HTTPException(404, "Page introuvable")
-    return FileResponse(WEB / name, media_type=ASSETS[name])
+    # Le nom du fichier vient de la liste, jamais de l'adresse demandée.
+    for known, kind in ASSETS.items():
+        if known == name:
+            return FileResponse(WEB / known, media_type=kind)
+    raise HTTPException(404, "Page introuvable")
 
 
 @app.get("/api/health")
@@ -230,7 +242,7 @@ def state():
         e |= {"title": item["title"], "program": item["program"], "image": item["image"], "duration": item["duration"],
               "gone": e["status"] == "fait" and not Path(e["file"]).exists()}
     return {"version": VERSION, "subs": subs, "episodes": episodes, "current": engine.current, "checking": engine.checking, "settings": settings,
-            "channels": CHANNELS, "addon": ADDON, "ready": bool(settings["folder"])}
+            "channels": CHANNELS, "addon": ADDON, "dev": DEV, "ready": bool(settings["folder"])}
 
 
 # --- Catalogue ------------------------------------------------------------------

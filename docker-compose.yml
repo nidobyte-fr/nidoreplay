@@ -8,6 +8,8 @@ services:
       # Obligatoire hors Home Assistant : sans mot de passe, l'accès est refusé.
       NIDOREPLAY_PASSWORD: ${NIDOREPLAY_PASSWORD:?définissez NIDOREPLAY_PASSWORD dans un fichier .env}
       TZ: Europe/Paris
+      # Seulement sur la branche dev : affiche le repère « DEV » dans la page.
+      NIDOBYTE_BRANCH: dev
     ports:
       - "8102:8099"
     volumes:
