@@ -98,4 +98,6 @@ jobs:
           awk -v v="## $VERSION" '$0 == v {on=1; next} /^## / {on=0} on' CHANGELOG.md > notes.md
           stable=--prerelease
           git merge-base --is-ancestor HEAD origin/main && stable=--latest
-          gh release create "v$VERSION" --title "NidoReplay $VERSION" --notes-file notes.md --verify-tag $stable
+          # La version existe déjà si l'étiquette a été créée depuis la page des versions de GitHub.
+          if gh release view "v$VERSION" >/dev/null 2>&1; then action=edit; else action=create; fi
+          gh release $action "v$VERSION" --title "NidoReplay $VERSION" --notes-file notes.md --verify-tag $stable
