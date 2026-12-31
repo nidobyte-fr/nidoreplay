@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.3
+
+- Installation sans conteneur : avec un Python trop ancien, `start.py` indique la version nécessaire au lieu de s'arrêter sur une erreur.
+- Rien ne change dans l'add-on Home Assistant ni dans l'image Docker.
+
 ## 0.4.2
 
 - NidoReplay a son propre dépôt : https://github.com/nidobyte-fr/nidoreplay. L'add-on Home Assistant garde
