@@ -585,6 +585,8 @@ class Engine:
         high = settings["height"]
         args = [*self.command, "--ignore-config", "--no-playlist", "--newline", "--no-colors", "--write-info-json", "--no-mtime",
                 "-f", f"bv*[height<=?{high}]+ba/b[height<=?{high}]/b", "--merge-output-format", "mp4", "--concurrent-fragments", "3",
+                # Toujours un MP4, sans perte ; à définition égale, H.264 et AAC, les plus largement lus.
+                "--remux-video", "mp4", "-S", "lang,quality,res,fps,hdr:12,vcodec:h264,acodec:aac",
                 "--retries", "5", "--fragment-retries", "10", "-P", str(work), "-o", "video.%(ext)s", "--progress-template",
                 "download:@@%(progress.downloaded_bytes)s|%(progress.total_bytes,progress.total_bytes_estimate)s|%(progress.speed)s"]
         owner = self.store.subs(row["sub_id"]) if row["sub_id"] and not row["urgent"] else []

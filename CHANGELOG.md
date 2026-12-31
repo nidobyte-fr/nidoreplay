@@ -7,6 +7,7 @@
 - Le programme TV s'ouvre sur le moment de la journée en cours.
 - Nouvel onglet **Mes vidéos** : tout ce qui occupe le disque, série par série, même sans abonnement.
 - **Regarder** : lecture des vidéos téléchargées dans la page, avec leurs sous-titres.
+- Les vidéos sont toujours enregistrées en MP4, quel que soit le format envoyé par la chaîne.
 - Les fichiers incomplets d'un téléchargement annulé ou abandonné sont effacés ; ceux qui restent d'une
   version précédente sont signalés dans **Mes vidéos**.
 

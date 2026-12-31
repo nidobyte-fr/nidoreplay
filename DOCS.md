@@ -50,6 +50,10 @@ Vous pouvez aussi choisir directement le dossier de la série, s'il porte son no
 Rangement : `Série/Season 01/Série - S01E02 - Titre.mp4`, ou la date de diffusion quand l'épisode
 n'est pas numéroté : `Série/Season 2026/Série - 2026-12-27 - Titre.mp4`.
 
+Les vidéos sont toujours enregistrées en `.mp4`. L'image et le son ne sont pas réencodés : ils gardent la
+qualité de la chaîne. Si elle propose plusieurs encodages à la même définition, H.264 et AAC sont
+choisis, car ce sont les plus largement lus.
+
 ## Mes vidéos
 
 Cet onglet montre tout ce que NidoReplay a rangé sur le disque, série par série, de la plus lourde à la

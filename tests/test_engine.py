@@ -16,6 +16,7 @@ FAKE = """
 import json, pathlib, sys, time
 a = sys.argv
 url, work = a[-1], pathlib.Path(a[a.index('-P') + 1])
+assert a[a.index('--remux-video') + 1] == 'mp4'
 if 'uuid-2' in url:
     print('ERROR: [francetv] uuid-2: This video is DRM protected'); sys.exit(1)
 if 'uuid-3' in url:
