@@ -132,6 +132,18 @@ def test_entrees_refusees(user):
     assert user.put("/api/settings", json=settings | {"times": ["25:00"]}).status_code == 422
 
 
+def test_reglages_des_notifications(user):
+    seen = user.get("/api/notifications").json()
+    assert seen["services"] == [] and not seen["mqtt"] and not seen["broker"] and len(seen["key"]) == 87
+    assert user.put("/api/notifications", json={"ha": ["../x"], "mqtt": False}).status_code == 422
+    assert user.put("/api/notifications", json={"ha": ["mobile_app_tel"], "mqtt": False}).status_code == 200
+    assert user.get("/api/notifications").json()["ha"] == ["mobile_app_tel"]
+    device = {"endpoint": "https://127.0.0.1/x", "p256dh": "k", "auth": "a"}
+    assert user.post("/api/notifications/device", json=device).status_code == 400
+    assert "private" not in user.get("/api/notifications").text + user.get("/api/state").text
+    assert user.post("/api/notifications/test").json() == {"sent": 0, "failed": 1}
+
+
 def test_versions_alignees():
     assert re.search(r'^version: "(.+)"', (ROOT / "config.yaml").read_text(), re.M)[1] == VERSION
     assert re.search(r"^## (\S+)", (ROOT / "CHANGELOG.md").read_text(), re.M)[1] == VERSION

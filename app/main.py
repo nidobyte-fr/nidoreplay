@@ -17,6 +17,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Literal
 
+import httpx
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field, StringConstraints
@@ -24,6 +25,7 @@ from pydantic import BaseModel, Field, StringConstraints
 from . import VERSION
 from .catalog import CHANNELS, Catalog, CatalogError, channel_support, is_extract, norm
 from .engine import OWNED, Engine, next_due, safe, subtitles, to_vtt
+from .notify import Notifier
 from .store import Store
 
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "info").upper(), format="%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%S")
@@ -33,7 +35,7 @@ DATA = Path(os.environ.get("NIDOREPLAY_DATA", "/data"))
 ROOTS = [r for r in os.environ.get("NIDOREPLAY_ROOTS", "/media:/share").split(":") if r]
 WEB = Path(__file__).parent / "web"
 # Icônes et manifeste, qui permettent d'installer la page sur un téléphone : lisibles sans connexion.
-ASSETS = {"manifest.webmanifest": "application/manifest+json", "icon.svg": "image/svg+xml", **{p.name: "image/png" for p in WEB.glob("icon-*.png")}}
+ASSETS = {"manifest.webmanifest": "application/manifest+json", "icon.svg": "image/svg+xml", "sw.js": "text/javascript", **{p.name: "image/png" for p in WEB.glob("icon-*.png")}}
 INGRESS_PEER = "172.30.32.2"
 ADDON = bool(os.environ.get("SUPERVISOR_TOKEN"))
 # L'image est la même sur dev et main : la configuration de dev annonce la branche.
@@ -43,12 +45,13 @@ PASSWORD = os.environ.get("NIDOREPLAY_PASSWORD", "")
 store: Store
 engine: Engine
 catalog: Catalog
+notifier: Notifier
 _failures: list[float] = []
 
 
 @asynccontextmanager
 async def lifespan(_app):
-    global store, engine, catalog
+    global store, engine, catalog, notifier
     DATA.mkdir(parents=True, exist_ok=True)
     store = Store(str(DATA / "nidoreplay.db"))
     if not store.get("cookie_key"):
@@ -56,13 +59,17 @@ async def lifespan(_app):
     catalog = Catalog()
     engine = Engine(store, catalog, DATA, ROOTS)
     catalog.sources["arte"].playlist = engine.playlist
+    notifier = Notifier(store, DEV)
+    engine.on_done = notifier.episode
     if os.environ.get("NIDOREPLAY_NO_WORKER") != "1":
         engine.start()
+        notifier.start()
     if not ADDON and not PASSWORD:
         logging.warning("NIDOREPLAY_PASSWORD n'est pas défini : l'accès est refusé.")
     logging.info("NidoReplay %s démarré, yt-dlp %s", VERSION, engine.version() or "introuvable")
     yield
     engine.stop()
+    notifier.stop()
 
 
 app = FastAPI(title="NidoReplay", version=VERSION, lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -102,7 +109,7 @@ async def guard(request: Request, call_next):
     response.headers.update({
         "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Cache-Control": "no-store",
         "Content-Security-Policy": "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; "
-                                   "connect-src 'self'; media-src 'self'; img-src 'self' data: https:; manifest-src 'self'; base-uri 'none'; form-action 'none'"})
+                                   "connect-src 'self'; media-src 'self'; img-src 'self' data: https:; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'"})
     if not _ingress(request):
         response.headers["X-Frame-Options"] = "DENY"
     return response
@@ -527,6 +534,61 @@ def save_settings(body: Settings):
     store.set("settings", data)
     engine.wake.set()
     return {"ok": True}
+
+
+# --- Notifications ------------------------------------------------------------------
+class Notifications(BaseModel):
+    ha: list[Annotated[str, StringConstraints(pattern=r"^[a-z0-9_]{1,100}$")]] = Field([], max_length=30)
+    mqtt: bool
+    lang: Literal["fr", "en"] = "fr"
+
+
+class Device(BaseModel):
+    endpoint: str = Field(max_length=1000, pattern=r"^https://")
+    p256dh: str = Field(max_length=200, pattern=r"^[A-Za-z0-9_=-]+$")
+    auth: str = Field(max_length=100, pattern=r"^[A-Za-z0-9_=-]+$")
+    lang: Literal["fr", "en"] = "fr"
+
+
+class Endpoint(BaseModel):
+    endpoint: str = Field(max_length=1000)
+
+
+@app.get("/api/notifications")
+def notifications():
+    config, services, error = notifier.config(), [], ""
+    if ADDON:
+        try:
+            services = notifier.services()
+        except (httpx.HTTPError, ValueError) as err:
+            logging.warning("Services notify : %s", type(err).__name__)
+            error = "Home Assistant ne répond pas"
+    return {"ha": config["ha"], "services": services, "error": error, "mqtt": config["mqtt"], "broker": notifier.connected() or bool(notifier.broker()),
+            "connected": notifier.connected(), "devices": [d["endpoint"] for d in notifier.devices()], "key": notifier.push_key()}
+
+
+@app.put("/api/notifications")
+def save_notifications(body: Notifications):
+    notifier.save(list(dict.fromkeys(body.ha)), body.mqtt, body.lang)
+    return {"ok": True}
+
+
+@app.post("/api/notifications/device")
+def add_device(body: Device):
+    notifier.subscribe(body.endpoint, body.p256dh, body.auth, body.lang)
+    return {"ok": True}
+
+
+@app.post("/api/notifications/device/remove")
+def remove_device(body: Endpoint):
+    notifier.unsubscribe(body.endpoint)
+    return {"ok": True}
+
+
+@app.post("/api/notifications/test")
+def test_notifications():
+    sent, failed = notifier.test()
+    return {"sent": sent, "failed": failed}
 
 
 @app.get("/api/tool")

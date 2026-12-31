@@ -85,6 +85,40 @@ permet aussi de les supprimer.
 
 Un épisode supprimé, ici ou directement dans le dossier, n'est pas téléchargé à nouveau.
 
+## Notifications
+
+Dans **Réglages > Notifications**, choisissez un ou plusieurs moyens. Rien n'est envoyé par défaut.
+Chaque téléchargement terminé est annoncé, qu'il vienne d'un abonnement ou d'une demande à la main.
+**Envoyer un essai** vérifie les notifications de l'appareil et de Home Assistant.
+
+- **Sur cet appareil** : notification du navigateur, même quand la page est fermée. La page doit être
+  ouverte en HTTPS, de préférence par son accès direct. Sur iPhone et iPad, ajoutez-la d'abord à l'écran
+  d'accueil. À activer sur chaque appareil.
+- **Par Home Assistant** : cochez un ou plusieurs services `notify`, par exemple celui de l'application
+  Home Assistant de votre téléphone. Seulement dans l'add-on.
+- **MQTT** : crée dans Home Assistant l'appareil NidoReplay, avec l'événement **Épisode téléchargé** et le
+  capteur **Dernier épisode**. Le broker est celui que Home Assistant annonce, comme Mosquitto. Décocher
+  retire l'appareil.
+
+Exemple d'automatisation sur l'événement MQTT (vérifiez le nom de l'entité chez vous) :
+
+```yaml
+triggers:
+  - trigger: state
+    entity_id: event.nidoreplay_episode_telecharge
+    not_from: unavailable
+actions:
+  - action: notify.notify
+    data:
+      message: "{{ trigger.to_state.attributes.serie }} : {{ trigger.to_state.attributes.titre }}"
+```
+
+L'événement porte aussi `saison`, `episode`, `diffusion`, `fichier`, `taille` et `image`. Il est publié
+en JSON sur `nidoreplay/episode`, et le dernier épisode sur `nidoreplay/dernier`.
+
+Les notifications du navigateur passent par le service de son éditeur (Google, Mozilla, Apple ou
+Microsoft), chiffrées. L'image est chargée depuis le site de la chaîne.
+
 ## DRM
 
 Un replay protégé est marqué **Protégé (DRM)** et n'est jamais retenté. C'est le cas de TF1+ et de M6+,
@@ -111,6 +145,9 @@ part, définissez **admin_password** dans la configuration de l'add-on, puis don
 
 Voir `docker-compose.yml` : définissez `NIDOREPLAY_PASSWORD` et le volume de vos séries sur `/media`.
 La page est sur le port 8102.
+
+Pour publier par MQTT, indiquez le broker avec `MQTT_HOST`, et au besoin `MQTT_PORT`, `MQTT_USERNAME`,
+`MQTT_PASSWORD` et `MQTT_BASE_TOPIC` (`nidoreplay` par défaut).
 
 Dix mots de passe faux en cinq minutes bloquent la connexion. Pour un accès depuis Internet, passez
 par un proxy HTTPS, jamais par le port directement.

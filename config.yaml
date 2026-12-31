@@ -1,5 +1,5 @@
 name: "NidoReplay (dev)"
-version: "0.3.5"
+version: "0.3.6"
 slug: "nidoreplay"
 image: "ghcr.io/nidobyte-fr/nidoreplay"
 stage: experimental
@@ -27,6 +27,11 @@ ports_description:
 # Seulement sur la branche dev : affiche le repère « DEV » dans la page.
 environment:
   NIDOBYTE_BRANCH: "dev"
+
+# Notifications : services notify de Home Assistant, et broker MQTT s'il y en a un.
+homeassistant_api: true
+services:
+  - mqtt:want
 
 # Dossiers de destination, dont les stockages réseau ajoutés dans Home Assistant.
 map:

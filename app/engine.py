@@ -156,6 +156,7 @@ class Engine:
         self.stopping = False
         self.keys: dict[str, str] = {}
         self.looked: dict[int, float] = {}
+        self.on_done = lambda ep_id: None  # prévenu de chaque téléchargement terminé
 
     def start(self):
         for target in (self._schedule, self._download):
@@ -182,7 +183,7 @@ class Engine:
 
     def env(self):
         env = os.environ | {"PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8"}
-        for secret in ("SUPERVISOR_TOKEN", "NIDOREPLAY_PASSWORD"):
+        for secret in ("SUPERVISOR_TOKEN", "NIDOREPLAY_PASSWORD", "MQTT_PASSWORD"):
             env.pop(secret, None)
         if self.library.is_dir():
             env["PYTHONPATH"] = str(self.library)
@@ -713,4 +714,5 @@ class Engine:
         self._drop(work)
         self.store.ep_set(row["id"], status="fait", file=str(final), size=size, message="", season=season, episode=episode, day=day)
         log.info("Téléchargé : %s", final)
+        self.on_done(row["id"])
         return None

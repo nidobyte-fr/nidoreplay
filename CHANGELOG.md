@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.6
+
+- Notification à la fin de chaque téléchargement, à activer dans les réglages : sur le téléphone ou
+  l'ordinateur (push), par les services `notify` de Home Assistant, ou par MQTT.
+- MQTT : un événement pour vos automatisations et un capteur du dernier épisode, créés tout seuls dans
+  Home Assistant.
+- L'add-on demande maintenant l'accès à l'API de Home Assistant et au broker MQTT, pour ces envois seulement.
+
 ## 0.3.5
 
 - Une vidéo déplacée ou renommée dans le dossier de sa série est retrouvée, au lieu d'être annoncée supprimée.
