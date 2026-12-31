@@ -10,6 +10,8 @@ HTTPS et les sauvegardes restent à la charge de l'administrateur.
 
 Même fichier dans toutes les apps Nidobyte en Python : seul APP change.
 """
+from __future__ import annotations  # laisse un Python trop ancien afficher le message prévu
+
 import hashlib
 import os
 import shutil
@@ -70,7 +72,7 @@ def prepare() -> Path:
 def main():
     prefix = APP["prefix"]
     if sys.version_info < APP["python"]:
-        stop(f"Python {'.'.join(map(str, app['python']))} ou plus récent est nécessaire, version présente : {sys.version.split()[0]}")
+        stop(f"Python {'.'.join(map(str, APP['python']))} ou plus récent est nécessaire, version présente : {sys.version.split()[0]}")
     env = read_env(HERE / ".env") | dict(os.environ)
     env.setdefault(f"{prefix}_DATA", str(HERE / "data"))
     only_prepare = "--prepare" in sys.argv[1:]
