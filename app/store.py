@@ -25,7 +25,8 @@ CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
 # attente, encours, fait, supprime (fichier supprimé ou ligne retirée), erreur, drm, ignore (déjà là avant l'abonnement, ou rediffusion), annule
 SUB_DEFAULT = {"name": "", "kind": "program", "source": "francetv", "ref": "", "image": None, "include": [], "exclude": [], "min_minutes": 0,
-               "pick": "new", "last": 5, "folder": "", "times": [], "days": [], "download": True, "alert_new": False, "alert_tv": False, "tv_title": ""}
+               "pick": "new", "last": 5, "folder": "", "times": [], "days": [], "download": True, "alert_plan": False, "alert_air": False, "alert_new": False, "alert_done": True,
+               "reminder": "", "tv_title": ""}
 SETTINGS = {"times": ["07:00", "21:30"], "window": ["", ""], "folder": "", "height": 1080, "subtitles": True, "min_free_gb": 5, "min_minutes": 5}
 
 
@@ -62,7 +63,13 @@ class Store:
     # Abonnements
     def subs(self, sub_id=None):
         rows = self.rows("SELECT * FROM subs" + (" WHERE id=?" if sub_id else "") + " ORDER BY id", *([sub_id] if sub_id else []))
-        return [SUB_DEFAULT | json.loads(r.pop("data")) | r for r in rows]
+        return [SUB_DEFAULT | self._alerts(json.loads(r.pop("data"))) | r for r in rows]
+
+    @staticmethod
+    def _alerts(data):
+        """La 0.4.0 avait une seule case pour les passages à la télé."""
+        tv = data.pop("alert_tv", False)
+        return {"alert_plan": tv, "alert_air": tv} | data
 
     def save_sub(self, data, sub_id=None):
         text = json.dumps({k: data[k] for k in SUB_DEFAULT if k in data}, ensure_ascii=False)

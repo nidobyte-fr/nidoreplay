@@ -187,8 +187,11 @@ class Sub(BaseModel):
     times: list[Clock] = Field([], max_length=12)
     days: list[Annotated[int, Field(ge=0, le=6)]] = Field([], max_length=7)
     download: bool = True
+    alert_plan: bool = False
+    alert_air: bool = False
     alert_new: bool = False
-    alert_tv: bool = False
+    alert_done: bool = True
+    reminder: Literal["", *REMINDERS] = ""
     tv_title: str = Field("", max_length=150)
 
 

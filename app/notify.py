@@ -165,15 +165,23 @@ class Notifier:
                     self.publish(kind, self._airing(row))
             return
         rows = [r for r in map(self.store.episode, what if isinstance(what, list) else [what]) if r]
+        last = rows[-1:]
+        if kind == "done":
+            rows = [r for r in rows if self._wanted(r)]
         for row in rows:
             self.publish(kind, self._details(row))
-        if kind == "done" and rows:
+        if kind == "done" and last:
             if self.client:
-                self.client.publish(f"{self.base}/dernier", json.dumps(self._details(rows[-1]), ensure_ascii=False), qos=1, retain=True)
+                self.client.publish(f"{self.base}/dernier", json.dumps(self._details(last[0]), ensure_ascii=False), qos=1, retain=True)
             # Le message attend les autres épisodes de la série ; gardé en base, il survit à un redémarrage.
             self.store.set("downloaded", [*self.store.get("downloaded", []), *([r["id"], time.time()] for r in rows)])
         elif rows:
             self.tell(kind, rows)
+
+    def _wanted(self, row) -> bool:
+        """Un téléchargement demandé à la main est toujours annoncé ; sinon, l'abonnement décide."""
+        sub = self.store.subs(row["sub_id"]) if row["sub_id"] and not row["urgent"] else []
+        return not sub or sub[0]["alert_done"]
 
     def flush(self):
         """Annonce les téléchargements terminés, une fois ceux de la même série finis."""

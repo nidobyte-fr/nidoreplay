@@ -100,7 +100,7 @@ class Airings:
         before = self.store.get("planned", {})
         after, out = {}, []
         for sub in self.store.subs():
-            if not (sub["enabled"] and sub["alert_tv"]):
+            if not (sub["enabled"] and sub["alert_plan"]):
                 continue
             known, title = before.get(str(sub["id"])), title_of(sub)
             first = not known or known["title"] != title
@@ -121,16 +121,16 @@ class Airings:
         return out
 
     def due(self, choice, now=None) -> list[dict]:
-        """Passages à rappeler maintenant, au moment choisi. Chacun ne sort qu'une fois, rediffusions écartées."""
+        """Passages à rappeler maintenant, au moment choisi pour le programme, sinon `choice`. Chacun ne sort qu'une fois, rediffusions écartées."""
         now = now or time.time()
         told = [t for t in self.store.get("aired", []) if now - t["start"] < KEEP]
         out = []
         for sub in self.store.subs():
-            if not (sub["enabled"] and sub["alert_tv"]):
+            if not (sub["enabled"] and sub["alert_air"]):
                 continue
             mine = [t for t in told if t["sub"] == sub["id"]]
             for row in self.of(sub, now):
-                if remind_at(row["start"], choice) > now:
+                if remind_at(row["start"], sub["reminder"] or choice) > now:
                     continue
                 if now - row["start"] > LATE or any(t["start"] == row["start"] for t in mine):
                     continue

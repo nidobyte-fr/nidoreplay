@@ -155,7 +155,7 @@ def guide_row(start, title="Le Feuilleton", **more):
 
 
 def tv(store, name="Le Feuilleton", **more):
-    return store.save_sub(SUB_DEFAULT | {"name": name, "kind": "tv", "source": "tv", "ref": name, "download": False, "alert_tv": True} | more)
+    return store.save_sub(SUB_DEFAULT | {"name": name, "kind": "tv", "source": "tv", "ref": name, "download": False, "alert_plan": True, "alert_air": True} | more)
 
 
 @pytest.mark.parametrize("sub, title, ok", [
@@ -319,3 +319,34 @@ def test_chaque_destination_a_son_choix(notifier, store, home, monkeypatch):
     assert sorted(c[1].rsplit("/", 1)[1] for c in home) == ["famille", "mobile_app_tel", "mobile_app_tel"]
     assert pushed == [("https://push.test/a", "Nouveau replay : S03E01 · Titre 1")]
     assert [json.loads(p)["event_type"] for t, p, _ in broker.sent if t.endswith("/programme")] == ["en_ligne"]
+
+
+def test_chaque_programme_a_son_choix(notifier, store, home):
+    now = 1_798_000_000
+    tv(store, "Programmé", alert_air=False)
+    tv(store, "Rappel", alert_plan=False)
+    tv(store, "Tard", alert_plan=False, reminder="180")
+    airings = Airings(store, None)
+    airings.planned(now)
+    store.save_guide([guide_row(now + 3600, name) for name in ("Programmé", "Rappel", "Tard")])
+    assert [rows[0]["series"] for rows in airings.planned(now)] == ["Programmé"]
+    assert [r["series"] for r in airings.due("15", now)] == ["Tard"]
+    assert [r["series"] for r in airings.due("15", now + 3000)] == ["Rappel"]
+    notifier.save({"famille": ["done"]}, ["done"], "fr")
+    broker = notifier.client = Broker()
+    row = order(store, 1)["id"]
+    store.run("UPDATE episodes SET sub_id=?, urgent=0 WHERE id=?", follow(store, alert_done=False), row)
+    notifier.handle("done", row)
+    notifier.flush()
+    assert not home and [t for t, *_ in broker.sent] == ["nidoreplay/dernier"]  # le capteur suit quand même
+    store.ep_set(row, urgent=1)  # demandé à la main : toujours annoncé
+    notifier.handle("done", row)
+    notifier.flush()
+    assert len(home) == 1
+
+
+def test_abonnement_de_la_version_precedente(store):
+    sub = tv(store)
+    store.run("UPDATE subs SET data=? WHERE id=?", json.dumps({"name": "x", "kind": "tv", "ref": "x", "alert_tv": True}), sub)
+    seen = store.subs(sub)[0]
+    assert seen["alert_plan"] and seen["alert_air"] and seen["alert_done"] and "alert_tv" not in seen

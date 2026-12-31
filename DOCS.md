@@ -87,11 +87,9 @@ Un épisode supprimé, ici ou directement dans le dossier, n'est pas télécharg
 
 ## Suivre sans télécharger
 
-Un abonnement fait une ou plusieurs de ces trois choses :
-
-- **Télécharger les nouveaux épisodes** ;
-- **M'avertir des nouveaux replays** ;
-- **M'avertir des passages à la télé** : quand un nouvel épisode est programmé, et par un rappel.
+Un abonnement peut télécharger les nouveaux épisodes, avertir, ou les deux. Pour chaque programme,
+choisissez les annonces voulues : nouvel épisode programmé à la télé, rappel avant le passage (au moment
+choisi dans les réglages, ou à un moment propre au programme), nouveau replay, épisodes téléchargés.
 
 Depuis **Replays**, ouvrez un programme puis **Être averti**. Depuis **Programme TV**, ouvrez une émission
 puis **Suivre** : c'est possible sur toutes les chaînes du guide, mais seulement pour les passages à la télé.
@@ -109,10 +107,10 @@ appareils et de Home Assistant.
 
 | Annonce | Quand | Pour |
 |---|---|---|
-| **Programmé** | un nouveau passage apparaît dans le guide, relu une fois par jour | abonnements avertis des passages à la télé |
-| **Rappel télé** | la veille à 19 h, le jour même à 9 h, ou de 5 minutes à 3 heures avant | les mêmes |
-| **Replay** | un nouveau replay est en ligne | abonnements avertis des nouveaux replays |
-| **Téléchargé** | les épisodes sont dans votre dossier | tous les téléchargements |
+| **Programmé** | un nouveau passage apparaît dans le guide, relu une fois par jour | abonnements qui le demandent |
+| **Rappel télé** | la veille à 19 h, le jour même à 9 h, ou de 5 minutes à 3 heures avant | abonnements qui le demandent |
+| **Replay** | un nouveau replay est en ligne | abonnements qui le demandent |
+| **Téléchargé** | les épisodes sont dans votre dossier | téléchargements à la main, et abonnements sauf choix contraire |
 
 Plusieurs épisodes d'un même programme tiennent dans un seul message. Les téléchargements d'une série sont
 annoncés quand il n'en reste plus à prendre, au plus tard après trois heures. Ce qui est déjà dans le guide
