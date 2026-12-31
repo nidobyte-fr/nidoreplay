@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.3
+
+- Sécurité : une page piégée ne peut plus bloquer la lecture du catalogue.
+- Accès par le port direct : signature de connexion renforcée. Il faut se reconnecter une fois.
+- Installé depuis la branche `dev`, NidoReplay s'appelle « NidoReplay (dev) » et affiche un repère « DEV ».
+- L'en-tête ne déborde plus sur les très petits écrans.
+
 ## 0.3.2
 
 - Sur téléphone, les onglets passent en bas de l'écran, en icônes.
