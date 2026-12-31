@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -20,6 +21,7 @@ from .catalog import CatalogError, is_extract, norm, numbering
 log = logging.getLogger("nidoreplay")
 VIDEO = {".mp4", ".mkv", ".webm", ".mov", ".ts"}
 OWNED = VIDEO | {".avi", ".m4v", ".mpg"}
+PLAYS = {".mp4", ".m4v", ".webm", ".mov"}  # formats que les navigateurs savent lire
 RETRY = 1800  # délai avant de relire un catalogue en panne
 TRIES = 3
 
@@ -118,6 +120,15 @@ def owned(folder: Path, series) -> list[Path]:
         return []
 
 
+def subtitles(media: Path) -> Path | None:
+    return next((s for s in (media.with_name(f"{media.stem}.fr.srt"), media.with_name(f"{media.stem}.srt")) if s.is_file()), None)
+
+
+def to_vtt(text: str) -> str:
+    """Sous-titres SRT au format lu par les navigateurs."""
+    return "WEBVTT\n\n" + re.sub(r"(\d\d:\d\d:\d\d),(\d{3})", r"\1.\2", text.replace("\r\n", "\n"))
+
+
 def has(names, item, series) -> bool:
     """L'épisode est-il parmi ces fichiers : même numéro, sinon même date, sinon même titre."""
     if item["episode"]:
@@ -144,6 +155,7 @@ class Engine:
         self.process: subprocess.Popen | None = None
         self.checking: str = ""
         self.stopping = False
+        self.keys: dict[str, str] = {}
 
     def start(self):
         for target in (self._schedule, self._download):
@@ -269,10 +281,135 @@ class Engine:
                 info = f.stat()
             except OSError:
                 continue
-            files.append({"path": str(f), "name": f.name, "size": info.st_size, "date": info.st_mtime,
-                          "folder": "" if f.parent in (show, base) else f.parent.name})
+            files.append(self._describe(f, info, (show, base)))
         files.sort(key=lambda f: (f["date"], f["name"]), reverse=True)
         return {"path": str(show), "exists": show.is_dir(), "files": files, "size": sum(f["size"] for f in files)}
+
+    def key(self, path) -> str:
+        """Identifiant d'une vidéo dans l'adresse de lecture, à la place de son chemin."""
+        key = hashlib.sha256(str(path).encode()).hexdigest()[:24]
+        self.keys[key] = str(path)
+        return key
+
+    def _describe(self, f, info, tops):
+        return {"path": str(f), "name": f.name, "size": info.st_size, "date": info.st_mtime, "folder": "" if f.parent in tops else f.parent.name,
+                "key": self.key(f), "plays": f.suffix.lower() in PLAYS}
+
+    def bases(self) -> list[Path]:
+        """Tous les dossiers de destination utilisés, y compris ceux qui ne sont plus dans les réglages."""
+        paths = [self.store.settings()["folder"], *self.store.get("bases", []), *(s["folder"] for s in self.store.subs()),
+                 *(r["folder"] for r in self.store.rows("SELECT DISTINCT folder FROM episodes WHERE file<>'' OR tries>0"))]
+        out = []
+        for path in dict.fromkeys(p for p in paths if p):
+            try:
+                out.append(self.folder(path))
+            except CatalogError:
+                continue
+        return list(dict.fromkeys(out))
+
+    def contents(self):
+        """Tout ce qui occupe le disque : dossiers des séries suivies ou téléchargées, même sans abonnement, et restes de téléchargements."""
+        groups, seen = {}, set()
+
+        def add(show, name, files, followed=False):
+            group = groups.setdefault(str(show), {"name": name, "path": str(show), "followed": False, "files": []})
+            group["followed"] = group["followed"] or followed
+            for f in files:
+                try:
+                    info = f.stat()
+                except OSError:
+                    continue
+                if str(f) not in seen:
+                    seen.add(str(f))
+                    group["files"].append(self._describe(f, info, (show, show.parent)))
+
+        for sub in self.store.subs():
+            try:
+                base = self.folder(sub["folder"] or self.store.settings()["folder"])
+            except CatalogError:
+                continue
+            add(show_dir(base, sub["name"]), sub["name"], owned(base, sub["name"]), True)
+        for row in self.store.rows("SELECT file, series, data FROM episodes WHERE file<>''"):
+            name = row["series"] or json.loads(row["data"])["program"]
+            try:
+                file = self.folder(row["file"])
+            except CatalogError:
+                continue
+            home = next((p for p in file.parents if norm(name) and norm(p.name) == norm(name)), None)
+            if not home:
+                add(file.parent, name or file.parent.name, [file])
+            elif str(home) not in groups:
+                add(home, name, owned(home, name))
+        shows = [g | {"size": sum(f["size"] for f in g["files"])} for g in groups.values() if g["files"]]
+        for g in shows:
+            g["files"].sort(key=lambda f: (f["date"], f["name"]), reverse=True)
+        shows.sort(key=lambda g: g["size"], reverse=True)
+        disks = {}
+        for base in (b for b in self.bases() if b.is_dir()):
+            usage = shutil.disk_usage(base)
+            disks.setdefault((usage.total, usage.free), {"path": str(base), "free": usage.free})
+        return {"shows": shows, "size": sum(g["size"] for g in shows), "count": sum(len(g["files"]) for g in shows), "disks": list(disks.values()),
+                "missing": [str(b) for b in self.bases() if not b.is_dir()], "leftovers": self.leftovers()}
+
+    def leftovers(self):
+        """Fichiers de travail qu'aucun téléchargement en attente ou en cours ne reprendra."""
+        busy = {r["id"] for r in self.store.rows("SELECT id FROM episodes WHERE status IN ('attente', 'encours')")}
+        if self.current:
+            busy.add(self.current["id"])
+        out = []
+        for base in self.bases():
+            try:
+                works = [d for d in (base / ".nidoreplay").iterdir() if d.name.isdigit() and int(d.name) not in busy and d.is_dir() and not d.is_symlink()]
+                for d in works:
+                    row = self.store.episode(int(d.name))
+                    title = json.loads(row["data"])["title"] if row else ""
+                    out.append({"path": str(d), "title": title, "size": sum(f.stat().st_size for f in d.rglob("*") if f.is_file())})
+            except OSError:
+                continue
+        return out
+
+    def clean(self):
+        """Efface les restes de téléchargements."""
+        for left in self.leftovers():
+            self._drop(Path(left["path"]))
+        return self.leftovers()
+
+    @staticmethod
+    def _drop(work):
+        shutil.rmtree(work, ignore_errors=True)
+        try:
+            work.parent.rmdir()  # seulement s'il est vide
+        except OSError:
+            pass
+
+    def _drop_work(self, row):
+        try:
+            self._drop(self.folder(row["folder"] or self.store.settings()["folder"]) / ".nidoreplay" / str(row["id"]))
+        except CatalogError:
+            pass
+
+    def video(self, key) -> Path:
+        if key not in self.keys:  # après un redémarrage
+            self.contents()
+        path = self.folder(self.keys[key]) if key in self.keys else None
+        if not path or path.suffix.lower() not in OWNED or not path.is_file():
+            raise CatalogError("Vidéo introuvable : elle a peut-être été supprimée")
+        return path
+
+    def delete_video(self, key):
+        """Supprime une vidéo vue dans la bibliothèque, avec ou sans abonnement."""
+        path = self.video(key)
+        mine = self.store.rows("SELECT id FROM episodes WHERE file=? AND status='fait'", str(path))
+        if mine:
+            return self.delete(mine[0]["id"])
+        for sub in self.store.subs():
+            if path in self.owned(sub):
+                return self.delete_media(sub, str(path))
+        return self._erase(path, self._home(path))
+
+    def _home(self, path):
+        """Dossier de destination qui contient cette vidéo : lui n'est jamais supprimé, même vide."""
+        return max((b for b in self.bases() if b in path.parents), key=lambda b: len(b.parts), default=path.parent)
 
     def delete_media(self, sub, path):
         """Supprime une vidéo du dossier de la série, même déposée par un autre outil."""
@@ -384,12 +521,16 @@ class Engine:
         again = not final and tries < TRIES
         self.store.ep_set(row["id"], status="attente" if again else "erreur", tries=tries, message=message,
                           next_try=time.time() + 3600 * tries if again else 0)
+        if not again:
+            self._drop_work(row)
 
     def cancel(self, ep_id):
         with self.store.lock:
             row = self.store.episode(ep_id)
             if row and row["status"] in ("attente", "encours", "erreur"):
                 self.store.ep_set(ep_id, status="annule", message="")
+                if row["status"] != "encours":  # sinon, le téléchargement interrompu nettoie lui-même
+                    self._drop_work(row)
         current, process = self.current, self.process
         if current and current["id"] == ep_id and process:
             process.terminate()
@@ -416,7 +557,8 @@ class Engine:
         self.cancel(ep_id)
         row = self.store.episode(ep_id)
         if row and row["file"]:
-            self._erase(self.folder(row["file"]), self.folder(row["folder"] or self.store.settings()["folder"]))
+            path = self.folder(row["file"])
+            self._erase(path, self._home(path))
         self.store.ep_set(ep_id, status="supprime", message="")
 
     def fetch(self, row):
@@ -437,6 +579,8 @@ class Engine:
         work = base / ".nidoreplay" / str(row["id"])
         try:
             work.mkdir(parents=True, exist_ok=True)
+            if str(base) not in self.store.get("bases", []):
+                self.store.set("bases", [*self.store.get("bases", []), str(base)])
         except OSError:
             return self.fail(row, "Écriture refusée dans le dossier")
         high = settings["height"]
@@ -454,6 +598,7 @@ class Engine:
             with self.store.lock:
                 fresh = self.store.episode(row["id"])
                 if not fresh or fresh["status"] != "attente":
+                    self._drop(work)
                     return None
                 self.store.ep_set(row["id"], status="encours", message="")
             self.current = {"id": row["id"], "percent": None, "speed": None}
@@ -468,14 +613,14 @@ class Engine:
             self.process, self.current = None, None
         now = self.store.episode(row["id"])
         if not now or now["status"] != "encours":  # annulé pendant le téléchargement
-            shutil.rmtree(work, ignore_errors=True)
+            self._drop(work)
             return None
         text = "\n".join(tail)
         if code:
             if self.stopping:
                 return None
             if "DRM" in text:
-                shutil.rmtree(work, ignore_errors=True)
+                self._drop(work)
                 return self.store.ep_set(row["id"], status="drm", message="Replay protégé par DRM : téléchargement impossible")
             log.warning("yt-dlp, épisode %s : %s", row["id"], text[-1500:])
             errors = [x for x in tail if x.startswith("ERROR:")]
@@ -501,7 +646,7 @@ class Engine:
     def _store(self, row, item, base, work, text=""):
         files = [f for f in work.iterdir() if f.suffix in VIDEO]
         if not files and "does not pass filter" in text:
-            shutil.rmtree(work, ignore_errors=True)
+            self._drop(work)
             return self.store.ep_set(row["id"], status="ignore", message="Trop court : extrait ou bande-annonce")
         if not files:
             return self.fail(row, "Aucun fichier vidéo produit")
@@ -528,11 +673,7 @@ class Engine:
         except OSError as err:
             log.warning("Rangement : %s", err)
             return self.fail(row, "Impossible de ranger le fichier dans le dossier")
-        shutil.rmtree(work, ignore_errors=True)
-        try:
-            work.parent.rmdir()
-        except OSError:
-            pass
+        self._drop(work)
         self.store.ep_set(row["id"], status="fait", file=str(final), size=size, message="", season=season, episode=episode, day=day)
         log.info("Téléchargé : %s", final)
         return None

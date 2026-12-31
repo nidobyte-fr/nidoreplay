@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.4
+
+- La page s'ouvre sur les replays : dernières vidéos de toutes les chaînes, jour par jour.
+- Bouton **Télécharger** directement sous chaque vidéo.
+- Le programme TV s'ouvre sur le moment de la journée en cours.
+- Nouvel onglet **Mes vidéos** : tout ce qui occupe le disque, série par série, même sans abonnement.
+- **Regarder** : lecture des vidéos téléchargées dans la page, avec leurs sous-titres.
+- Les fichiers incomplets d'un téléchargement annulé ou abandonné sont effacés ; ceux qui restent d'une
+  version précédente sont signalés dans **Mes vidéos**.
+
 ## 0.3.3
 
 - Sécurité : une page piégée ne peut plus bloquer la lecture du catalogue.

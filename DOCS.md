@@ -50,9 +50,25 @@ Vous pouvez aussi choisir directement le dossier de la série, s'il porte son no
 Rangement : `Série/Season 01/Série - S01E02 - Titre.mp4`, ou la date de diffusion quand l'épisode
 n'est pas numéroté : `Série/Season 2026/Série - 2026-12-27 - Titre.mp4`.
 
+## Mes vidéos
+
+Cet onglet montre tout ce que NidoReplay a rangé sur le disque, série par série, de la plus lourde à la
+plus légère, avec la place occupée et la place libre. Une série y reste tant qu'il y a des fichiers, même
+sans abonnement ou après un changement de dossier dans les réglages. Les vidéos déposées par un autre
+outil dans le dossier d'une de ces séries y sont aussi ; les autres dossiers ne sont pas parcourus.
+
+**Regarder** lit la vidéo dans la page, avec ses sous-titres. Les formats `.mp4`, `.m4v`, `.webm` et
+`.mov` sont proposés ; aucune conversion n'est faite, et un navigateur peut refuser certains fichiers.
+**Ouvrir à part** lit la vidéo dans un nouvel onglet.
+
+**Restes de téléchargements** n'apparaît que s'il existe des fichiers incomplets que plus aucun
+téléchargement n'utilise. **Tout effacer** les supprime. Un téléchargement annulé, ou abandonné après
+trois essais, efface les siens tout seul.
+
 ## Suppression
 
-Dans **Téléchargements**, **Supprimer** efface le fichier et ses sous-titres, après confirmation.
+Dans **Mes vidéos** et **Téléchargements**, **Supprimer** efface le fichier et ses sous-titres, après
+confirmation.
 
 **Dossier**, sur un abonnement, montre toutes les vidéos présentes dans le dossier de la série et
 permet aussi de les supprimer.

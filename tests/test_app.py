@@ -104,6 +104,25 @@ def test_parcours(user):
     assert {e["status"] for e in user.get("/api/state").json()["episodes"]} <= {"attente", "annule"}
 
 
+def test_lecture(user):
+    show = Path(ROOTS, "Series", "Le Film")
+    show.mkdir()
+    (show / "Le Film.mp4").write_bytes(b"0123456789")
+    user.put("/api/settings", json=user.get("/api/state").json()["settings"] | {"folder": f"{ROOTS}/Series"})
+    main.store.add_episode({"source": "arte", "id": "film", "title": "Le Film", "program": "", "season": None, "episode": None, "day": None}, "fait")
+    main.store.run("UPDATE episodes SET file=? WHERE video_id='film'", str(show / "Le Film.mp4"))
+    key = next(f["key"] for g in user.get("/api/library").json()["shows"] for f in g["files"])
+    part = user.get(f"/api/video/{key}", headers={"range": "bytes=2-4"})
+    assert (part.status_code, part.content, part.headers["content-type"]) == (206, b"234", "video/mp4")
+    assert user.get(f"/api/video/{key}/subtitles").text.startswith("WEBVTT")
+    assert user.get("/api/video/inconnu").status_code == 400
+    cookies = dict(user.cookies)
+    user.cookies.clear()
+    assert user.get(f"/api/video/{key}").status_code == 401
+    user.cookies.update(cookies)
+    assert user.delete(f"/api/video/{key}").status_code == 200 and not show.exists()
+
+
 def test_entrees_refusees(user):
     assert user.get("/api/folders?path=/etc").status_code == 400
     assert user.post("/api/folders", json={"parent": ROOTS, "name": "../x"}).status_code == 400

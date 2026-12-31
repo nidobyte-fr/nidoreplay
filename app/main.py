@@ -23,7 +23,7 @@ from pydantic import BaseModel, Field, StringConstraints
 
 from . import VERSION
 from .catalog import CHANNELS, Catalog, CatalogError, channel_support, is_extract, norm
-from .engine import OWNED, Engine, next_due, safe
+from .engine import OWNED, PLAYS, Engine, next_due, safe, subtitles, to_vtt
 from .store import Store
 
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "info").upper(), format="%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%S")
@@ -102,7 +102,7 @@ async def guard(request: Request, call_next):
     response.headers.update({
         "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Cache-Control": "no-store",
         "Content-Security-Policy": "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; "
-                                   "connect-src 'self'; img-src 'self' data: https:; manifest-src 'self'; base-uri 'none'; form-action 'none'"})
+                                   "connect-src 'self'; media-src 'self'; img-src 'self' data: https:; manifest-src 'self'; base-uri 'none'; form-action 'none'"})
     if not _ingress(request):
         response.headers["X-Frame-Options"] = "DENY"
     return response
@@ -241,6 +241,8 @@ def state():
         item = json.loads(e.pop("data"))
         e |= {"title": item["title"], "program": item["program"], "image": item["image"], "duration": item["duration"],
               "gone": e["status"] == "fait" and not Path(e["file"]).exists()}
+        if e["status"] == "fait" and not e["gone"]:
+            e |= {"key": engine.key(e["file"]), "plays": Path(e["file"]).suffix.lower() in PLAYS}
     return {"version": VERSION, "subs": subs, "episodes": episodes, "current": engine.current, "checking": engine.checking, "settings": settings,
             "channels": CHANNELS, "addon": ADDON, "dev": DEV, "ready": bool(settings["folder"])}
 
@@ -446,6 +448,38 @@ def delete_episode(ep_id: int):
     if not store.episode(ep_id):
         raise HTTPException(404, "Épisode introuvable")
     engine.delete(ep_id)
+    return {"ok": True}
+
+
+# --- Vidéos présentes -------------------------------------------------------------
+@app.get("/api/library")
+def library():
+    return engine.contents()
+
+
+@app.post("/api/library/clean")
+def clean():
+    if engine.clean():
+        raise HTTPException(400, "Suppression refusée : le dossier est-il accessible en écriture ?")
+    return {"ok": True}
+
+
+@app.get("/api/video/{key}")
+def video(key: str):
+    path = engine.video(key)
+    kind = {".webm": "video/webm", ".mov": "video/quicktime"}.get(path.suffix.lower(), "video/mp4")
+    return FileResponse(path, media_type=kind, filename=path.name, content_disposition_type="inline")
+
+
+@app.get("/api/video/{key}/subtitles")
+def video_subtitles(key: str):
+    file = subtitles(engine.video(key))
+    return Response(to_vtt(file.read_text("utf-8-sig", "replace")) if file else "WEBVTT\n", media_type="text/vtt")
+
+
+@app.delete("/api/video/{key}")
+def delete_video(key: str):
+    engine.delete_video(key)
     return {"ok": True}
 
 

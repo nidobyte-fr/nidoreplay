@@ -3,11 +3,12 @@ import sys
 import threading
 import time
 from datetime import datetime, timedelta
+from pathlib import Path
 
 import pytest
 
 from app.catalog import CatalogError
-from app.engine import Engine, has, in_window, last_due, next_due, owned, plex_path
+from app.engine import Engine, has, in_window, last_due, next_due, owned, plex_path, subtitles, to_vtt
 from app.store import SUB_DEFAULT
 from tests.conftest import ep
 
@@ -128,7 +129,7 @@ def test_annulation(engine, store, media):
     engine.cancel(row["id"])
     t.join(5)
     assert not t.is_alive() and store.episode(row["id"])["status"] == "annule"
-    assert not list((media / "Series" / ".nidoreplay").iterdir())
+    assert not (media / "Series" / ".nidoreplay").exists()
 
 
 def test_partage_absent(engine, store, media):
@@ -277,3 +278,55 @@ def test_contenu_du_dossier_et_suppression(engine, store, media):
     engine.delete_media(store.subs(sub)[0], str(old))
     assert not old.exists() and statuses(store, sub)["9005"] == "supprime"
     assert engine.catch_up(sub, 2) == 1  # le 5, supprimé volontairement, n'est pas repris
+
+
+def test_tout_ce_qui_occupe_le_disque_est_visible(engine, store, media):
+    row = order(store, 1)
+    engine.fetch(row)
+    show = media / "Series" / "Le Feuilleton"
+    (show / "Le Feuilleton S03E09.ts").write_bytes(b"123")  # déposé par un autre outil, sans abonnement
+    old = Path(store.episode(row["id"])["file"])
+    store.ep_set(row["id"], status="attente")
+    engine.fetch(store.episode(row["id"]))  # téléchargé à nouveau : l'ancien fichier reste visible
+    (media / "Autre").mkdir()
+    store.set("settings", {"folder": str(media / "Autre"), "min_free_gb": 0})  # dossier par défaut changé ensuite
+    seen = engine.contents()
+    assert [g["name"] for g in seen["shows"]] == ["Le Feuilleton"] and seen["count"] == 3 and seen["size"] == 2003
+    assert not seen["shows"][0]["followed"] and not seen["missing"] and not seen["leftovers"]
+    files = {f["name"]: f for f in seen["shows"][0]["files"]}
+    assert files[old.name]["plays"] and not files["Le Feuilleton S03E09.ts"]["plays"]
+    for f in files.values():
+        engine.delete_video(f["key"])
+    assert not show.exists() and (media / "Series").is_dir() and engine.contents()["count"] == 0
+    with pytest.raises(CatalogError):
+        engine.video(files[old.name]["key"])
+
+
+def test_dossier_absent_signale(engine, store, media):
+    engine.fetch(order(store, 1))
+    (media / "Series").rename(media / "Debranche")
+    assert engine.contents()["missing"] == [str(media / "Series")]
+
+
+def test_restes_de_telechargements(engine, store, media):
+    base = media / "Series" / ".nidoreplay"
+    failed, waiting = order(store, 3), order(store, 1)
+    for name in (str(failed["id"]), str(waiting["id"]), "999", "divers"):
+        (base / name).mkdir(parents=True)
+        (base / name / "video.part").write_bytes(b"1234")
+    engine.fail(failed, "Panne")
+    assert (base / str(failed["id"])).exists()  # il reste des essais : le téléchargement reprendra là
+    left = engine.leftovers()
+    assert [(Path(x["path"]).name, x["size"]) for x in left] == [("999", 4)]
+    assert engine.clean() == [] and (base / str(waiting["id"])).exists() and (base / "divers").exists()
+    engine.fail(failed, "Panne", final=True)
+    engine.cancel(waiting["id"])
+    assert [d.name for d in base.iterdir()] == ["divers"]
+
+
+def test_sous_titres_pour_le_navigateur(tmp_path):
+    (tmp_path / "a.mp4").touch()
+    assert subtitles(tmp_path / "a.mp4") is None
+    (tmp_path / "a.fr.srt").touch()
+    assert subtitles(tmp_path / "a.mp4").name == "a.fr.srt"
+    assert to_vtt("1\r\n00:00:01,500 --> 00:00:02,000\r\nOui, 1,500\r\n") == "WEBVTT\n\n1\n00:00:01.500 --> 00:00:02.000\nOui, 1,500\n"
