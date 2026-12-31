@@ -2,9 +2,9 @@ name: Tests
 
 # Tests, puis les trois façons d'installer : serveur, Docker et add-on Home Assistant.
 
+# Sur dev et main, appelé par publish.yml.
+
 on:
-  push:
-    branches: [main, dev]
   pull_request: {}
   workflow_call: {}
   workflow_dispatch: {}

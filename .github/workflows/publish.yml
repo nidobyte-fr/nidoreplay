@@ -1,11 +1,16 @@
-name: Publier une version
+name: Tests et publication
 
-# Une étiquette v<version> publie l'image sur GHCR et la version sur GitHub, après
-# tous les contrôles. Une version dont le commit n'est pas sur main est une préversion.
+# Sur dev : tous les essais, puis, si le numéro de version est nouveau, l'image sur
+# GHCR et la version sur GitHub, en préversion. Une version publiée n'est jamais refaite.
+# Sur main : la version correspondante devient la version stable.
 
 on:
   push:
-    tags: ["v*"]
+    branches: [dev, main]
+
+concurrency:
+  group: publication
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -18,24 +23,30 @@ jobs:
     uses: ./.github/workflows/tests.yml
 
   version:
-    name: Vérifier le numéro de version
+    name: Lire la version
     needs: tests
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
+      published: ${{ steps.version.outputs.published }}
     steps:
       - uses: actions/checkout@v7
       - id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           version=$(sed -n 's/^VERSION = "\(.*\)"/\1/p' app/__init__.py)
-          [ "v$version" = "$GITHUB_REF_NAME" ] || { echo "::error::étiquette $GITHUB_REF_NAME, code en $version"; exit 1; }
+          published=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate -q ".[] | select(.tag_name == \"v$version\") | .tag_name" | wc -l)
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "published=$published" >> "$GITHUB_OUTPUT"
+          echo "::notice::Version $version, déjà publiée : $published"
 
   # Un seul paquet GHCR : chaque architecture y est envoyée sans étiquette, puis
   # l'étiquette de version les réunit. Rien n'est visible avant la dernière étape.
   build:
     name: Image ${{ matrix.arch }}
     needs: version
+    if: github.ref_name == 'dev' && needs.version.outputs.published == '0'
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
@@ -80,7 +91,7 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          if docker buildx imagetools inspect "$IMAGE:$VERSION" >/dev/null 2>&1; then echo "::error::$IMAGE:$VERSION existe déjà"; exit 1; fi
+          if docker buildx imagetools inspect "$IMAGE:$VERSION" >/dev/null 2>&1; then echo "::notice::$IMAGE:$VERSION existe déjà, non refaite"; exit 0; fi
           docker buildx imagetools create --tag "$IMAGE:$VERSION" \
             --annotation "index:org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             "$IMAGE@$(cat amd64.txt)" "$IMAGE@$(cat arm64.txt)"
@@ -91,18 +102,26 @@ jobs:
     needs: [version, manifest]
     runs-on: ubuntu-latest
     permissions:
-      contents: write # création de la version
+      contents: write # création de l'étiquette et de la version
     steps:
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
       - env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           awk -v v="## $VERSION" '$0 == v {on=1; next} /^## / {on=0} on' CHANGELOG.md > notes.md
-          stable=--prerelease
-          git merge-base --is-ancestor HEAD origin/main && stable="--prerelease=false --latest"
-          # La version existe déjà si l'étiquette a été créée depuis la page des versions de GitHub.
-          if gh release view "v$VERSION" >/dev/null 2>&1; then action=edit; else action=create; fi
-          gh release $action "v$VERSION" --title "NidoReplay $VERSION" --notes-file notes.md --verify-tag $stable
+          test -s notes.md || { echo "::error::pas d'entrée $VERSION dans CHANGELOG.md"; exit 1; }
+          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "NidoReplay $VERSION" --notes-file notes.md --prerelease
+
+  stable:
+    name: Version stable
+    needs: version
+    if: github.ref_name == 'main' && needs.version.outputs.published != '0'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # préversion vers version stable
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release edit "v${{ needs.version.outputs.version }}" --prerelease=false --latest
