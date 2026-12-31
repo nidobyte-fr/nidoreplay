@@ -1,11 +1,16 @@
 # Changelog
 
-## 0.3.6
+## 0.4.0
 
-- Notification à la fin de chaque téléchargement, à activer dans les réglages : sur le téléphone ou
-  l'ordinateur (push), par les services `notify` de Home Assistant, ou par MQTT.
-- MQTT : un événement pour vos automatisations et un capteur du dernier épisode, créés tout seuls dans
-  Home Assistant.
+- Suivre un programme sans le télécharger : soyez averti d'une nouvelle sortie en ligne, avant un passage
+  à la télé, ou des deux. Le téléchargement devient une case à cocher de l'abonnement.
+- Suivre une émission de n'importe quelle chaîne de la TNT depuis le programme TV.
+- Le prochain passage à la télé s'affiche sur chaque abonnement, et une étoile marque les programmes
+  suivis dans la grille.
+- Notifications, à activer dans les réglages : sur le téléphone ou l'ordinateur (push), par les services
+  `notify` de Home Assistant, ou par MQTT. Chaque téléchargement terminé est aussi annoncé.
+- MQTT : un événement pour vos automatisations, et deux capteurs (dernier épisode téléchargé et prochaine
+  diffusion), créés tout seuls dans Home Assistant.
 - L'add-on demande maintenant l'accès à l'API de Home Assistant et au broker MQTT, pour ces envois seulement.
 
 ## 0.3.5

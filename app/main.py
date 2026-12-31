@@ -23,6 +23,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field, StringConstraints
 
 from . import VERSION
+from .airing import same
 from .catalog import CHANNELS, Catalog, CatalogError, channel_support, is_extract, norm
 from .engine import OWNED, Engine, next_due, safe, subtitles, to_vtt
 from .notify import Notifier
@@ -60,7 +61,9 @@ async def lifespan(_app):
     engine = Engine(store, catalog, DATA, ROOTS)
     catalog.sources["arte"].playlist = engine.playlist
     notifier = Notifier(store, DEV)
-    engine.on_done = notifier.episode
+    engine.on_done, engine.on_new, engine.on_air = notifier.episode, notifier.new, notifier.air
+    engine.lead = lambda: notifier.config()["minutes"] * 60
+    notifier.upcoming = engine.airings.upcoming
     if os.environ.get("NIDOREPLAY_NO_WORKER") != "1":
         engine.start()
         notifier.start()
@@ -170,8 +173,8 @@ Word = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max
 
 class Sub(BaseModel):
     name: str = Field(min_length=1, max_length=150)
-    kind: Literal["program", "search"]
-    source: Literal["francetv", "arte", "all"]
+    kind: Literal["program", "search", "tv"]
+    source: Literal["francetv", "arte", "all", "tv"]
     ref: str = Field(min_length=1, max_length=200)
     image: str | None = Field(None, max_length=1000, pattern=r"^https://")
     include: list[Word] = Field([], max_length=20)
@@ -182,6 +185,10 @@ class Sub(BaseModel):
     folder: str = Field("", max_length=500)
     times: list[Clock] = Field([], max_length=12)
     days: list[Annotated[int, Field(ge=0, le=6)]] = Field([], max_length=7)
+    download: bool = True
+    alert_new: bool = False
+    alert_tv: bool = False
+    tv_title: str = Field("", max_length=150)
 
 
 class Settings(BaseModel):
@@ -240,7 +247,8 @@ def state():
     subs = store.subs()
     for s in subs:
         due = next_due(s["times"] or settings["times"], s["days"], now) if s["enabled"] else None
-        s |= {"counts": counts.get(s["id"], {}), "next": due.timestamp() if due else None}
+        air = engine.airings.of(s)[:1]
+        s |= {"counts": counts.get(s["id"], {}), "next": due.timestamp() if due and s["kind"] != "tv" else None, "air": air[0] if air else None}
     episodes = store.rows("""SELECT id, sub_id, data, folder, series, season, episode, day, status, urgent, message, file, size, next_try, updated FROM episodes
                              WHERE status NOT IN ('ignore', 'supprime') ORDER BY CASE status WHEN 'encours' THEN 0 WHEN 'attente' THEN 1 ELSE 2 END,
                              CASE status WHEN 'attente' THEN -urgent ELSE -updated END, day LIMIT 200""")
@@ -290,21 +298,14 @@ def _mark(items):
 
 @app.get("/api/guide")
 def guide(start: int, stop: int, refresh: bool = False):
+    error = engine.airings.refresh(refresh)
     at = store.get("guide_at", 0)
-    error = ""
-    if refresh or time.time() - at > 20 * 3600:
-        try:
-            store.save_guide(catalog.guide())
-            at = store.get("guide_at")
-        except CatalogError as err:
-            if not at:
-                raise
-            error = str(err)
     if not 0 < stop - start <= 2 * 86400:
         raise HTTPException(400, "Période invalide")
     rows = store.rows("SELECT * FROM guide WHERE stop>? AND start<? ORDER BY rank, start", start, stop)
-    support = {}
+    support, subs = {}, store.subs()
     for r in rows:
+        r["sub"] = next((s["id"] for s in subs if same(s, norm(r["title"]))), None)
         r["support"] = support.setdefault(r["channel"], channel_support(r["channel"]))
     return {"items": rows, "at": at, "error": error}
 
@@ -312,13 +313,17 @@ def guide(start: int, stop: int, refresh: bool = False):
 # --- Abonnements ----------------------------------------------------------------
 def _sub(body: Sub):
     data = body.model_dump()
+    if data["kind"] == "tv":
+        data |= {"source": "tv", "download": False, "alert_new": False}
+    elif data["source"] == "tv":
+        raise HTTPException(400, "Source inconnue")
     if data["kind"] == "program" and data["source"] == "all":
         raise HTTPException(400, "Source inconnue")
     if data["kind"] == "search" and not norm(data["ref"]):
         raise HTTPException(400, "Recherche vide")
     if data["folder"]:
         data["folder"] = str(engine.folder(data["folder"]))
-    elif not store.settings()["folder"]:
+    elif data["download"] and not store.settings()["folder"]:
         raise HTTPException(400, "Choisissez un dossier de destination")
     return data | {"times": sorted(set(data["times"])), "days": sorted(set(data["days"]))}
 
@@ -540,6 +545,7 @@ def save_settings(body: Settings):
 class Notifications(BaseModel):
     ha: list[Annotated[str, StringConstraints(pattern=r"^[a-z0-9_]{1,100}$")]] = Field([], max_length=30)
     mqtt: bool
+    minutes: int = Field(15, ge=0, le=180)
     lang: Literal["fr", "en"] = "fr"
 
 
@@ -563,13 +569,13 @@ def notifications():
         except (httpx.HTTPError, ValueError) as err:
             logging.warning("Services notify : %s", type(err).__name__)
             error = "Home Assistant ne répond pas"
-    return {"ha": config["ha"], "services": services, "error": error, "mqtt": config["mqtt"], "broker": notifier.connected() or bool(notifier.broker()),
+    return {"ha": config["ha"], "services": services, "error": error, "minutes": config["minutes"], "mqtt": config["mqtt"], "broker": notifier.connected() or bool(notifier.broker()),
             "connected": notifier.connected(), "devices": [d["endpoint"] for d in notifier.devices()], "key": notifier.push_key()}
 
 
 @app.put("/api/notifications")
 def save_notifications(body: Notifications):
-    notifier.save(list(dict.fromkeys(body.ha)), body.mqtt, body.lang)
+    notifier.save(list(dict.fromkeys(body.ha)), body.mqtt, body.lang, body.minutes)
     return {"ok": True}
 
 

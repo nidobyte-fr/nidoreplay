@@ -25,7 +25,7 @@ CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
 # attente, encours, fait, supprime (fichier supprimé ou ligne retirée), erreur, drm, ignore (déjà là avant l'abonnement, ou rediffusion), annule
 SUB_DEFAULT = {"name": "", "kind": "program", "source": "francetv", "ref": "", "image": None, "include": [], "exclude": [], "min_minutes": 0,
-               "pick": "new", "last": 5, "folder": "", "times": [], "days": []}
+               "pick": "new", "last": 5, "folder": "", "times": [], "days": [], "download": True, "alert_new": False, "alert_tv": False, "tv_title": ""}
 SETTINGS = {"times": ["07:00", "21:30"], "window": ["", ""], "folder": "", "height": 1080, "subtitles": True, "min_free_gb": 5, "min_minutes": 5}
 
 

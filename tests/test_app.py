@@ -1,6 +1,7 @@
 import ast
 import json
 import re
+import time
 from pathlib import Path
 
 import pytest
@@ -130,6 +131,21 @@ def test_entrees_refusees(user):
     assert user.post("/api/episodes", json={"video": bad}).status_code == 422
     settings = user.get("/api/state").json()["settings"]
     assert user.put("/api/settings", json=settings | {"times": ["25:00"]}).status_code == 422
+
+
+def test_suivre_un_programme_tv(client, monkeypatch):
+    client.post("/api/login", json={"password": "motdepasse-test"})
+    main.store.run("DELETE FROM settings WHERE key='settings'")  # aucun dossier choisi
+    now = int(time.time())
+    rows = [{"channel": "TF1", "rank": 1, "start": now + 3600, "stop": now + 7200, "title": "Koh-Lanta", "subtitle": "", "category": "", "number": "", "summary": ""}]
+    monkeypatch.setattr(type(main.catalog), "guide", lambda self: rows)
+    sub = {"name": "Koh-Lanta", "kind": "tv", "source": "tv", "ref": "Koh-Lanta", "alert_tv": True}
+    assert client.post("/api/subs", json=sub | {"kind": "program"}).status_code == 400
+    made = client.post("/api/subs", json=sub).json()
+    assert client.get(f"/api/guide?start={now}&stop={now + 9000}&refresh=true").json()["items"][0]["sub"] == made["id"]
+    seen = next(s for s in client.get("/api/state").json()["subs"] if s["id"] == made["id"])
+    assert seen["air"]["channel"] == "TF1" and not seen["download"] and seen["next"] is None
+    client.delete(f"/api/subs/{made['id']}")
 
 
 def test_reglages_des_notifications(user):

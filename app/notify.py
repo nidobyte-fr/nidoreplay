@@ -1,4 +1,4 @@
-"""Annonce d'un épisode téléchargé : Home Assistant, notification push du navigateur et MQTT."""
+"""Annonce d'un téléchargement, d'une sortie en ligne ou d'un passage à la télé : Home Assistant, push du navigateur et MQTT."""
 
 from __future__ import annotations
 
@@ -9,6 +9,8 @@ import os
 import queue
 import socket
 import threading
+import time
+from datetime import datetime
 from urllib.parse import urlsplit
 
 import httpx
@@ -21,22 +23,28 @@ TIMEOUT = 10
 DEVICES = 20
 # Contact joint aux jetons VAPID, au format mailto exigé par les services push.
 CONTACT = "mailto:nidoreplay@users.noreply.github.com"
-TEXTS = {"fr": {"done": "Épisode téléchargé", "video": "Vidéo téléchargée", "test": "Les notifications fonctionnent."},
-         "en": {"done": "Episode downloaded", "video": "Video downloaded", "test": "Notifications are working."}}
+TEXTS = {"fr": {"done": "Épisode téléchargé", "video": "Vidéo téléchargée", "new": "En ligne", "many": "{n} nouveautés en ligne", "air": "À {at} sur {channel}", "test": "Les notifications fonctionnent."},
+         "en": {"done": "Episode downloaded", "video": "Video downloaded", "new": "Now online", "many": "{n} new videos online", "air": "At {at} on {channel}", "test": "Notifications are working."}}
 
 
-def message(episode, lang="fr"):
+def message(episode, lang="fr", kind="done"):
     """Titre et texte d'une notification : la série, puis le numéro et le titre de l'épisode."""
     item, words = json.loads(episode["data"]), TEXTS[lang]
     series = episode["series"] or item["program"]
     number = f"S{episode['season'] or 1:02d}E{episode['episode']:02d}" if episode["episode"] else ""
     if not series:
-        return item["title"][:120], words["video"]
-    return series[:120], f"{words['done']} : {' · '.join(x for x in (number, item['title']) if x)}"[:300]
+        return item["title"][:120], words["video" if kind == "done" else kind]
+    return series[:120], f"{words[kind]} : {' · '.join(x for x in (number, item['title']) if x)}"[:300]
+
+
+def air_message(row, lang="fr"):
+    """« À 20:45 sur France 3 : titre de l'épisode »."""
+    text = TEXTS[lang]["air"].format(at=datetime.fromtimestamp(row["start"]).strftime("%H:%M"), channel=row["channel"])
+    return row["series"][:120], (f"{text} : {row['subtitle']}" if row["subtitle"] else text)[:300]
 
 
 def picture(episode):
-    image = json.loads(episode["data"]).get("image") or ""
+    image = (json.loads(episode["data"]) if "data" in episode else episode).get("image") or ""
     return image if image.startswith("https://") else ""
 
 
@@ -59,14 +67,16 @@ class Notifier:
         self.client: mqtt.Client | None = None
         self.lock = threading.RLock()
         self.stopping = False
+        self.upcoming = lambda: []  # prochains passages à la télé
+        self.announced = None
 
     # Réglages
     def config(self):
         """Choix de l'utilisateur. En Docker, indiquer un broker suffit à activer MQTT."""
-        return {"ha": [], "mqtt": bool(os.environ.get("MQTT_HOST")), "lang": "fr"} | (self.store.get("notify") or {})
+        return {"ha": [], "mqtt": bool(os.environ.get("MQTT_HOST")), "lang": "fr", "minutes": 15} | (self.store.get("notify") or {})
 
-    def save(self, ha, use_mqtt, lang):
-        self.store.set("notify", {"ha": ha, "mqtt": use_mqtt, "lang": lang})
+    def save(self, ha, use_mqtt, lang, minutes=15):
+        self.store.set("notify", {"ha": ha, "mqtt": use_mqtt, "lang": lang, "minutes": minutes})
         self.jobs.put(None)  # le fil d'envoi connecte ou déconnecte MQTT
 
     def start(self):
@@ -80,36 +90,62 @@ class Notifier:
 
     def episode(self, ep_id):
         """Appelé à la fin d'un téléchargement ; l'envoi se fait à part, sans le retarder."""
-        self.jobs.put(ep_id)
+        self.jobs.put(("done", ep_id))
+
+    def new(self, ep_ids):
+        """Sorties en ligne d'un programme suivi. Au-delà de trois d'un coup, un seul message les résume."""
+        for ep_id in ep_ids if len(ep_ids) <= 3 else [ep_ids]:
+            self.jobs.put(("new", ep_id))
+
+    def air(self, row):
+        self.jobs.put(("air", row))
 
     def _run(self):
-        ep_id = None
+        job = None
         while not self.stopping:
             try:
                 self.connect()
-                row = self.store.episode(ep_id) if ep_id else None
-                if row:
-                    self.send(row)
+                if job:
+                    self.handle(*job)
+                self.publish_next()
             except Exception:
                 log.exception("Notifications")
             try:
-                ep_id = self.jobs.get(timeout=60)  # MQTT : nouvel essai chaque minute si le broker n'est pas encore là
+                job = self.jobs.get(timeout=60)  # MQTT : nouvel essai chaque minute si le broker n'est pas encore là
             except queue.Empty:
-                ep_id = None
+                job = None
 
-    def send(self, row):
-        """Envoie sur chaque canal choisi. Un canal en panne n'empêche pas les autres."""
-        config, tag = self.config(), f"nidoreplay-{row['id']}"
-        title, text = message(row, config["lang"])
+    def handle(self, kind, what):
+        if kind == "air":
+            if time.time() < what["stop"]:
+                self.send(lambda lang: air_message(what, lang), f"nidoreplay-tv-{what['sub']}", picture(what))
+                self.publish("bientot", self._airing(what))
+            return
+        rows = [r for r in map(self.store.episode, what if isinstance(what, list) else [what]) if r]
+        if not rows:
+            return
+        row = rows[0]
+        if len(rows) > 1:
+            self.send(lambda lang: (message(row)[0], TEXTS[lang]["many"].format(n=len(rows))), f"nidoreplay-{row['id']}", picture(row))
+        else:
+            self.send(lambda lang: message(row, lang, kind), f"nidoreplay-{row['id']}", picture(row))
+        for r in rows:
+            self.publish("telecharge" if kind == "done" else "en_ligne", self._details(r))
+        if kind == "done" and self.client:
+            self.client.publish(f"{self.base}/dernier", json.dumps(self._details(row), ensure_ascii=False), qos=1, retain=True)
+
+    def send(self, words, tag, image):
+        """Envoie sur chaque canal choisi. `words` donne le titre et le texte dans une langue. Un canal en panne n'empêche pas les autres."""
+        config = self.config()
+        title, text = words(config["lang"])
         for service in config["ha"]:
             try:
-                self.send_ha(service, title, text, tag, picture(row))
+                self.send_ha(service, title, text, tag, image)
             except (httpx.HTTPError, CatalogError) as err:
                 log.warning("Notification notify.%s : %s", service, type(err).__name__)
         for device in self.devices():
-            title, text = message(row, device["lang"])
-            self.send_push(device, {"title": title, "body": text, "tag": tag, "image": picture(row)})
-        self.publish(row)
+            title, text = words(device["lang"])
+            self.send_push(device, {"title": title, "body": text, "tag": tag, "image": image})
 
     def test(self):
         """Message d'essai sur tous les canaux choisis : (envoyés, en échec)."""
@@ -233,7 +269,7 @@ class Notifier:
             wanted = self.config()["mqtt"] and not self.stopping
             if self.client and not wanted:
                 if self.client.is_connected():  # l'appareil disparaît de Home Assistant
-                    sent = [self.client.publish(topic, "", qos=1, retain=True) for topic in (*self._discovery(), f"{self.base}/dernier", f"{self.base}/etat")]
+                    sent = [self.client.publish(topic, "", qos=1, retain=True) for topic in (*self._discovery(), f"{self.base}/dernier", f"{self.base}/prochaine", f"{self.base}/etat")]
                     for m in sent:
                         m.wait_for_publish(3)
                 self._disconnect(goodbye=False)
@@ -264,12 +300,15 @@ class Notifier:
         shared = {"availability_topic": f"{self.base}/etat",
                   "device": {"identifiers": [self.base], "name": self.name, "manufacturer": "Nidobyte", "model": "NidoReplay"}}
         return {
-            f"homeassistant/event/{self.base}/episode/config": shared | {
-                "name": "Épisode téléchargé", "unique_id": f"{self.base}_episode", "icon": "mdi:television-play",
-                "state_topic": f"{self.base}/episode", "event_types": ["telecharge"]},
+            f"homeassistant/event/{self.base}/programme/config": shared | {
+                "name": "Programme suivi", "unique_id": f"{self.base}_programme", "icon": "mdi:television-play",
+                "state_topic": f"{self.base}/programme", "event_types": ["telecharge", "en_ligne", "bientot"]},
             f"homeassistant/sensor/{self.base}/dernier/config": shared | {
-                "name": "Dernier épisode", "unique_id": f"{self.base}_dernier", "icon": "mdi:television-classic",
-                "state_topic": f"{self.base}/dernier", "value_template": "{{ value_json.nom }}", "json_attributes_topic": f"{self.base}/dernier"}}
+                "name": "Dernier épisode téléchargé", "unique_id": f"{self.base}_dernier", "icon": "mdi:television-classic",
+                "state_topic": f"{self.base}/dernier", "value_template": "{{ value_json.nom }}", "json_attributes_topic": f"{self.base}/dernier"},
+            f"homeassistant/sensor/{self.base}/prochaine/config": shared | {
+                "name": "Prochaine diffusion", "unique_id": f"{self.base}_prochaine", "icon": "mdi:television-guide", "device_class": "timestamp",
+                "state_topic": f"{self.base}/prochaine", "value_template": "{{ value_json.debut }}", "json_attributes_topic": f"{self.base}/prochaine"}}
 
     def _connected(self, client, _data, _flags, reason, _properties):
         if reason.is_failure:
@@ -281,20 +320,36 @@ class Notifier:
         client.publish(f"{self.base}/etat", "online", qos=1, retain=True)
         last = self.store.rows("SELECT * FROM episodes WHERE status='fait' ORDER BY updated DESC LIMIT 1")
         if last:
-            client.publish(f"{self.base}/dernier", self._details(last[0]), qos=1, retain=True)
+            client.publish(f"{self.base}/dernier", json.dumps(self._details(last[0]), ensure_ascii=False), qos=1, retain=True)
+        self.announced = None
+        self.jobs.put(None)  # publie la prochaine diffusion
 
     @staticmethod
-    def _details(row, **more):
+    def _details(row):
         item = json.loads(row["data"])
         series = row["series"] or item["program"]
         number = f"S{row['season'] or 1:02d}E{row['episode']:02d}" if row["episode"] else ""
-        return json.dumps({"nom": " · ".join(x for x in (series, number, item["title"]) if x)[:250], "serie": series, "titre": item["title"],
+        return {"nom": " · ".join(x for x in (series, number, item["title"]) if x)[:250], "serie": series, "titre": item["title"],
                            "saison": row["season"], "episode": row["episode"], "diffusion": row["day"], "fichier": row["file"],
-                           "taille": row["size"], "image": picture(row)} | more, ensure_ascii=False)
+                           "taille": row["size"], "image": picture(row)}
 
-    def publish(self, row):
-        client = self.client
-        if client:
+    @staticmethod
+    def _airing(row):
+        moment = [datetime.fromtimestamp(row[k]).astimezone().isoformat() for k in ("start", "stop")]
+        return {"serie": row["series"], "titre": row["subtitle"] or row["title"], "chaine": row["channel"], "debut": moment[0], "fin": moment[1],
+                "numero": row["number"], "image": picture(row)}
+
+    def publish(self, kind, details):
+        if self.client:
             # L'événement n'est pas retenu par le broker : un redémarrage ne doit pas l'annoncer à nouveau.
-            client.publish(f"{self.base}/episode", self._details(row, event_type="telecharge"), qos=1)
-            client.publish(f"{self.base}/dernier", self._details(row), qos=1, retain=True)
+            self.client.publish(f"{self.base}/programme", json.dumps({"event_type": kind} | details, ensure_ascii=False), qos=1)
+
+    def publish_next(self):
+        """Capteur de la prochaine diffusion, avec les dix suivantes en attribut. Publié seulement s'il change."""
+        if not self.connected():
+            return
+        rows = [self._airing(r) for r in self.upcoming()[:10]]
+        body = json.dumps((rows[0] if rows else {"debut": None}) | {"a_venir": rows}, ensure_ascii=False)
+        if body != self.announced:
+            self.client.publish(f"{self.base}/prochaine", body, qos=1, retain=True)
+            self.announced = body

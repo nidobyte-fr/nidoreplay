@@ -16,6 +16,7 @@ from collections import deque
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from .airing import RETRY as GUIDE_RETRY, Airings
 from .catalog import CatalogError, is_extract, norm, numbering
 
 log = logging.getLogger("nidoreplay")
@@ -156,7 +157,12 @@ class Engine:
         self.stopping = False
         self.keys: dict[str, str] = {}
         self.looked: dict[int, float] = {}
-        self.on_done = lambda ep_id: None  # prévenu de chaque téléchargement terminé
+        # Prévenus d'un téléchargement terminé, de sorties en ligne et d'un passage à la télé
+        self.on_done = lambda ep_id: None
+        self.on_new = lambda ep_ids: None
+        self.on_air = lambda row: None
+        self.lead = lambda: 900
+        self.airings = Airings(store, lambda: self.catalog)
 
     def start(self):
         for target in (self._schedule, self._download):
@@ -230,6 +236,8 @@ class Engine:
 
     # Abonnements
     def listing(self, sub):
+        if sub["kind"] == "tv":  # suivi à la télé seulement : pas de catalogue
+            return []
         if sub["kind"] == "search":
             # Les vidéos trouvées, plus tous les épisodes des programmes dont le titre correspond.
             found, _ = self.catalog.search(sub["ref"], [sub["source"]] if sub["source"] != "all" else None)
@@ -491,22 +499,26 @@ class Engine:
                 raise
             finally:
                 self.checking = ""
-            added = 0
+            added, fresh = 0, []
             for item, kept, chosen, here in items:
                 if not kept:
                     # Gardé en mémoire : assouplir un critère plus tard ne lance pas tout l'historique.
                     if not is_extract(item) and not (item["day"] and item["day"] > datetime.now().date().isoformat()):
                         self.store.add_episode(item, "ignore", sub_id, sub["folder"], sub["name"], message="Écarté par les critères")
                     continue
-                wanted = (chosen or bool(sub["last_ok"])) and not here
+                wanted = sub["download"] and (chosen or bool(sub["last_ok"])) and not here
                 again = item["episode"] and self.store.rows(
                     "SELECT 1 FROM episodes WHERE sub_id=? AND season IS ? AND episode=? AND NOT (source=? AND video_id=?)",
                     sub_id, item["season"], item["episode"], item["source"], item["id"])
                 status = "attente" if wanted and not again else "ignore"
-                note = "" if status == "attente" else "Rediffusion" if again else "Déjà dans le dossier" if here else "Déjà en ligne avant l'abonnement"
-                if self.store.add_episode(item, status, sub_id, sub["folder"], sub["name"], message=note) and status == "attente":
-                    added += 1
-            empty = "" if items else "Aucun épisode en ligne pour le moment"
+                note = "" if status == "attente" else "Rediffusion" if again else "Déjà dans le dossier" if here else "Déjà en ligne avant l'abonnement" if sub["download"] or not sub["last_ok"] else "Nouvelle sortie, non téléchargée"
+                if self.store.add_episode(item, status, sub_id, sub["folder"], sub["name"], message=note):
+                    added += status == "attente"
+                    if sub["last_ok"] and not again and not here:
+                        fresh.append(item)
+            if fresh and sub["alert_new"]:
+                self.on_new([self.store.rows("SELECT id FROM episodes WHERE source=? AND video_id=?", i["source"], i["id"])[0]["id"] for i in fresh])
+            empty = "" if items or sub["kind"] == "tv" else "Aucun épisode en ligne pour le moment"
             self.store.sub_set(sub_id, last_ok=time.time(), message=empty)
             log.info("%s : %d épisode(s) en ligne, %d à télécharger", sub["name"], len(items), added)
             self.wake.set()
@@ -529,7 +541,21 @@ class Engine:
                     except Exception:
                         log.exception("Vérification de %s", sub["name"])
                         self.store.sub_set(sub["id"], message="Erreur inattendue, voir le journal")
+            try:
+                self._watch_tv()
+            except CatalogError as err:
+                log.warning("Guide TV : %s", err)
+            except Exception:
+                log.exception("Passages à la télé")
             time.sleep(20)
+
+    def _watch_tv(self):
+        if not any(s["enabled"] for s in self.store.subs()):
+            return
+        if time.time() - self.airings.tried > GUIDE_RETRY:
+            self.airings.refresh()
+        for row in self.airings.due(self.lead()):
+            self.on_air(row)
 
     # Téléchargements
     def pick(self, now=None):
