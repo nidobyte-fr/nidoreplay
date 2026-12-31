@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.2
+
+- NidoReplay a son propre dépôt : https://github.com/nidobyte-fr/nidoreplay. L'add-on Home Assistant garde
+  ses réglages et ses données.
+- Installation sans conteneur, sur votre propre serveur : `python start.py`.
+- Docker : `docker-compose.yml` utilise l'image publiée, sans la construire sur votre machine.
+
 ## 0.4.1
 
 - Passages à la télé : soyez averti dès qu'un nouvel épisode est programmé, dans un seul message par

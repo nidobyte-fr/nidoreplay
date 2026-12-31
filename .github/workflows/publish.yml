@@ -1,0 +1,101 @@
+name: Publier une version
+
+# Une étiquette v<version> publie l'image sur GHCR et la version sur GitHub, après
+# tous les contrôles. Une version dont le commit n'est pas sur main est une préversion.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  ARCHITECTURES: '["amd64", "aarch64"]'
+  IMAGE_NAME: nidoreplay
+  REGISTRY_PREFIX: ghcr.io/nidobyte-fr
+
+jobs:
+  tests:
+    uses: ./.github/workflows/tests.yml
+
+  version:
+    name: Vérifier le numéro de version
+    needs: tests
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: version
+        run: |
+          version=$(sed -n 's/^VERSION = "\(.*\)"/\1/p' app/__init__.py)
+          [ "v$version" = "$GITHUB_REF_NAME" ] || { echo "::error::étiquette $GITHUB_REF_NAME, code en $version"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - id: matrix
+        uses: home-assistant/builder/actions/prepare-multi-arch-matrix@2026.09.0
+        with:
+          architectures: ${{ env.ARCHITECTURES }}
+          image-name: ${{ env.IMAGE_NAME }}
+          registry-prefix: ${{ env.REGISTRY_PREFIX }}
+
+  build:
+    name: Image ${{ matrix.arch }}
+    needs: version
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      id-token: write # signature Cosign
+      packages: write # GHCR
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.version.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: home-assistant/builder/actions/build-image@2026.09.0
+        with:
+          arch: ${{ matrix.arch }}
+          container-registry-password: ${{ secrets.GITHUB_TOKEN }}
+          image: ${{ matrix.image }}
+          image-tags: |
+            ${{ needs.version.outputs.version }}
+          push: true
+          version: ${{ needs.version.outputs.version }}
+          context: .
+
+  manifest:
+    name: Image commune aux deux architectures
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write # signature Cosign
+      packages: write # GHCR
+    steps:
+      - uses: home-assistant/builder/actions/publish-multi-arch-manifest@2026.09.0
+        with:
+          architectures: ${{ env.ARCHITECTURES }}
+          container-registry-password: ${{ secrets.GITHUB_TOKEN }}
+          image-name: ${{ env.IMAGE_NAME }}
+          image-tags: |
+            ${{ needs.version.outputs.version }}
+          registry-prefix: ${{ env.REGISTRY_PREFIX }}
+
+  release:
+    name: Version GitHub
+    needs: [version, manifest]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # création de la version
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          awk -v v="## $VERSION" '$0 == v {on=1; next} /^## / {on=0} on' CHANGELOG.md > notes.md
+          stable=--prerelease
+          git merge-base --is-ancestor HEAD origin/main && stable=--latest
+          gh release create "v$VERSION" --title "NidoReplay $VERSION" --notes-file notes.md --verify-tag $stable

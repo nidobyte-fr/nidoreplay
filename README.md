@@ -1,19 +1,30 @@
-# NidoReplay (add-on Home Assistant)
+# NidoReplay
 
 Les replays de France TV et d'Arte et le programme TV de la TNT au même endroit, avec
-téléchargement automatique des nouveaux épisodes, rangés pour Plex, Emby ou Jellyfin.
+téléchargement automatique des nouveaux épisodes, rangés pour Plex, Emby ou Jellyfin. **Bêta.**
 
 *Self-hosted French TV guide and catch-up browser (France Télévisions, Arte), with automatic downloads.*
 
 - **Replays** de France 2, 3, 4, 5, franceinfo et Arte : les derniers en ligne, jour par jour, ou par programme
 - **Programme TV** de toutes les chaînes de la TNT sur une semaine
 - **Abonnements** à un programme ou à une recherche : mots à garder ou à écarter, durée, jours et heures
-- **Suivi sans téléchargement** : averti d'une sortie en ligne ou avant un passage à la télé, sur toutes les chaînes de la TNT
+- **Alertes** au choix pour chaque programme : épisode programmé à la télé, rappel, nouveau replay, téléchargement
 - **Notifications** : téléphone ou ordinateur (push), Home Assistant et MQTT
 - **Rangement** : dossier au choix, noms de fichiers reconnus par les serveurs multimédias
 
 Les replays protégés par DRM (TF1+, M6+ et une partie des films) ne sont pas
-téléchargeables : l'add-on ne contourne aucune protection. Usage strictement personnel.
+téléchargeables : NidoReplay ne contourne aucune protection. Usage strictement personnel.
 
-Architectures : `amd64`, `aarch64`. Fonctionne aussi en Docker sans Home
-Assistant. Voir [DOCS.md](DOCS.md).
+## Installer
+
+À héberger chez soi, de trois façons, avec les mêmes fonctions et les mêmes données :
+
+| | |
+|---|---|
+| **Add-on Home Assistant** | dépôt [hassio-addons](https://github.com/nidobyte-fr/hassio-addons) |
+| **Docker** | `docker compose up -d`, image `ghcr.io/nidobyte-fr/nidoreplay` (`amd64`, `aarch64`) |
+| **Votre serveur** | `python start.py`, avec Python 3.11 ou plus récent et FFmpeg |
+
+Le détail, les réglages et la mise à jour sont dans [DOCS.md](DOCS.md).
+
+Licence [MIT](LICENSE), © Nidobyte.

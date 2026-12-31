@@ -1,11 +1,11 @@
-# Installation sans Home Assistant. Lancer avec : docker compose up -d --build
+# Copier .env.example sous le nom .env, le remplir, puis : docker compose up -d
 services:
   nidoreplay:
-    build: .
+    image: ghcr.io/nidobyte-fr/nidoreplay:${NIDOREPLAY_VERSION:-0.4.2}
     container_name: nidoreplay
     restart: unless-stopped
     environment:
-      # Obligatoire hors Home Assistant : sans mot de passe, l'accès est refusé.
+      # Obligatoire : sans mot de passe, l'accès est refusé.
       NIDOREPLAY_PASSWORD: ${NIDOREPLAY_PASSWORD:?définissez NIDOREPLAY_PASSWORD dans un fichier .env}
       TZ: Europe/Paris
       # Facultatif : broker MQTT. Laisser vide pour s'en passer.
@@ -13,8 +13,6 @@ services:
       MQTT_PORT: ${MQTT_PORT:-1883}
       MQTT_USERNAME: ${MQTT_USERNAME:-}
       MQTT_PASSWORD: ${MQTT_PASSWORD:-}
-      # Seulement sur la branche dev : affiche le repère « DEV » dans la page.
-      NIDOBYTE_BRANCH: dev
     ports:
       - "8102:8099"
     volumes:

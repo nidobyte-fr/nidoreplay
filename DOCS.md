@@ -1,5 +1,58 @@
 # NidoReplay
 
+## Installer
+
+Les réglages sont les mêmes partout : des variables d'environnement, décrites dans
+[.env.example](.env.example). `NIDOREPLAY_PASSWORD` est obligatoire hors Home Assistant.
+
+### Add-on Home Assistant
+
+Ajoutez le dépôt [nidobyte-fr/hassio-addons](https://github.com/nidobyte-fr/hassio-addons) à la boutique,
+puis installez NidoReplay. La page s'ouvre depuis le panneau latéral, sans mot de passe. Pour l'ouvrir
+aussi par une adresse à part, définissez **admin_password** dans la configuration, puis donnez un numéro
+au port 8099 dans la partie **Réseau**.
+
+### Docker
+
+1. Récupérez `docker-compose.yml` et `.env.example`.
+2. Copiez `.env.example` sous le nom `.env`, puis indiquez le mot de passe et `MEDIA`, le dossier de vos séries.
+3. Lancez `docker compose up -d`. La page est sur le port 8102.
+
+### Sur votre serveur, sans conteneur
+
+NidoReplay est une application web Python (ASGI). Elle ne vise aucun système en particulier ; il faut
+Python 3.11 ou plus récent, et [FFmpeg](https://ffmpeg.org) accessible dans le `PATH`.
+
+1. Téléchargez une [version publiée](https://github.com/nidobyte-fr/nidoreplay/releases), ou clonez le dépôt.
+2. Copiez `.env.example` sous le nom `.env`, puis indiquez le mot de passe et `NIDOREPLAY_ROOTS`, les
+   dossiers où l'app peut ranger des vidéos.
+3. Lancez `python start.py` : il installe les dépendances dans `.venv`, puis démarre la page sur
+   `http://127.0.0.1:8102`.
+
+Le démarrage automatique, l'utilisateur système et le proxy restent à votre choix. Pour un gestionnaire de
+services, la commande est `python start.py`, à lancer dans n'importe quel dossier. Pour utiliser votre
+propre serveur ASGI, le module est `app.main:app`, avec **un seul** processus ; `python start.py --prepare`
+installe sans démarrer et affiche la commande complète.
+
+### Accès depuis Internet
+
+Passez par un proxy HTTPS, jamais par le port directement. Les liens de la page sont relatifs : un
+sous-dossier convient aussi. Dix mots de passe faux en cinq minutes bloquent la connexion.
+
+## Mettre à jour
+
+- **Add-on** : depuis la boutique.
+- **Docker** : récupérez le nouveau `docker-compose.yml`, puis `docker compose up -d`.
+- **Serveur** : remplacez les fichiers par ceux de la nouvelle version, en gardant `.env` et `data`, puis
+  relancez `python start.py`. Les dépendances sont mises à jour si besoin.
+
+## Sauvegarder
+
+Abonnements, historique et réglages tiennent dans un seul dossier : `/data` dans l'add-on, inclus dans les
+sauvegardes de Home Assistant, `data` en Docker et sur un serveur (`NIDOREPLAY_DATA` pour en changer).
+Arrêtez l'app avant de le copier. Il passe d'une installation à l'autre ; les dossiers de destination sont
+alors à choisir à nouveau si leurs chemins changent. Vos vidéos sont dans vos propres dossiers.
+
 ## Démarrer
 
 1. Ajoutez le partage de vos séries dans Home Assistant : **Paramètres > Système > Stockage >
@@ -163,34 +216,14 @@ et parfois de films ou séries de France TV.
 
 Les catalogues lus ne sont pas documentés par les chaînes et peuvent changer. Si les téléchargements
 échouent, essayez **Réglages > yt-dlp > Mettre à jour**. Si c'est le catalogue, une mise à jour de
-l'add-on est nécessaire.
+NidoReplay est nécessaire.
 
 ## Installer sur un téléphone
 
 Ouvrez la page par son accès direct en HTTPS (pas depuis le panneau de Home Assistant), puis, dans le
 menu du navigateur, choisissez **Installer l'application** ou **Ajouter à l'écran d'accueil**.
 
-## Accès direct dans Home Assistant
-
-La page s'ouvre depuis le panneau latéral, sans mot de passe. Pour l'ouvrir aussi par une adresse à
-part, définissez **admin_password** dans la configuration de l'add-on, puis donnez un numéro au port
-8099 dans la partie **Réseau**. Sans mot de passe, l'accès direct est refusé.
-
-## Docker sans Home Assistant
-
-Voir `docker-compose.yml` : définissez `NIDOREPLAY_PASSWORD` et le volume de vos séries sur `/media`.
-La page est sur le port 8102.
-
-Pour publier par MQTT, indiquez le broker avec `MQTT_HOST`, et au besoin `MQTT_PORT`, `MQTT_USERNAME`,
-`MQTT_PASSWORD` et `MQTT_BASE_TOPIC` (`nidoreplay` par défaut).
-
-Dix mots de passe faux en cinq minutes bloquent la connexion. Pour un accès depuis Internet, passez
-par un proxy HTTPS, jamais par le port directement.
-
-## Données
-
-Abonnements, historique et réglages sont dans `/data`, inclus dans les sauvegardes de Home Assistant.
-En Docker, sauvegardez le dossier `data`. Les vidéos sont dans vos propres dossiers.
+## Vie privée
 
 Les vignettes des programmes sont chargées par votre navigateur depuis les sites des chaînes, qui
 voient donc son adresse IP. La page fonctionne aussi sans elles.

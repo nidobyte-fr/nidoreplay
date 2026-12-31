@@ -33,7 +33,7 @@ logging.basicConfig(level=os.environ.get("LOG_LEVEL", "info").upper(), format="%
 logging.getLogger("httpx").setLevel(logging.WARNING)
 
 DATA = Path(os.environ.get("NIDOREPLAY_DATA", "/data"))
-ROOTS = [r for r in os.environ.get("NIDOREPLAY_ROOTS", "/media:/share").split(":") if r]
+ROOTS = [r for r in os.environ.get("NIDOREPLAY_ROOTS", os.pathsep.join(("/media", "/share"))).split(os.pathsep) if r]
 WEB = Path(__file__).parent / "web"
 # Icônes et manifeste, qui permettent d'installer la page sur un téléphone : lisibles sans connexion.
 ASSETS = {"manifest.webmanifest": "application/manifest+json", "icon.svg": "image/svg+xml", "sw.js": "text/javascript", **{p.name: "image/png" for p in WEB.glob("icon-*.png")}}

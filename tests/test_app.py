@@ -161,7 +161,7 @@ def test_reglages_des_notifications(user):
 
 
 def test_versions_alignees():
-    assert re.search(r'^version: "(.+)"', (ROOT / "config.yaml").read_text(), re.M)[1] == VERSION
+    assert re.search(r"NIDOREPLAY_VERSION:-([\d.]+)\}", (ROOT / "docker-compose.yml").read_text())[1] == VERSION
     assert re.search(r"^## (\S+)", (ROOT / "CHANGELOG.md").read_text(), re.M)[1] == VERSION
 
 
