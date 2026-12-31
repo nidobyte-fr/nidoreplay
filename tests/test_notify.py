@@ -8,7 +8,7 @@ import pytest
 from app import notify
 from app.airing import Airings, same
 from app.catalog import CatalogError, norm
-from app.notify import Notifier, message, public_address
+from app.notify import KINDS, Notifier, message, public_address
 from app.store import SUB_DEFAULT
 from tests.conftest import ep
 from tests.test_engine import engine, follow, order  # noqa: F401
@@ -80,11 +80,11 @@ def test_home_assistant(notifier, store, home):
     names = [(s["service"], s["label"], s["mobile"]) for s in notifier.services()]
     assert names == [("mobile_app_tel", "Mon téléphone", True), ("famille", "Famille", False)]
     home.clear()
-    notifier.save(["panne", "mobile_app_tel"], False, "fr")
+    notifier.save({"panne": ["done"], "mobile_app_tel": ["done"], "famille": ["air"]}, [], "fr")
     notifier.handle("done", order(store, 1)["id"])  # le premier service échoue, le second reçoit quand même
     assert [c[1] for c in home] == ["/core/api/services/notify/panne", "/core/api/services/notify/mobile_app_tel"]
     assert home[1][2]["title"] == "Le Feuilleton" and home[1][2]["data"]["image"].startswith("https://")
-    assert notifier.test() == (1, 1)
+    assert notifier.test() == (2, 1)
 
 
 def test_sans_home_assistant(notifier):
@@ -96,6 +96,7 @@ def test_sans_home_assistant(notifier):
 def test_mqtt(notifier, store):
     row = order(store, 1)
     store.ep_set(row["id"], status="fait", file="/media/a.mp4", size=5)
+    notifier.save({}, ["done"], "fr")
     broker = notifier.client = Broker()
     notifier._connected(broker, None, None, types.SimpleNamespace(is_failure=False), None)
     topics = {t: (p, retain) for t, p, retain in broker.sent}
@@ -107,7 +108,7 @@ def test_mqtt(notifier, store):
     (topic, payload, retain), last = broker.sent
     assert topic == "nidoreplay/programme" and not retain and json.loads(payload)["event_type"] == "telecharge" and last[2]
     broker.sent.clear()
-    notifier.save([], False, "fr")
+    notifier.save({}, [], "fr")
     notifier.connect()  # désactivé : les entités sont retirées
     assert all(p == "" and retain for _, p, retain in broker.sent) and len(broker.sent) == 6 and notifier.client is None
 
@@ -201,7 +202,7 @@ def test_suivre_sans_telecharger(engine, store, site, catalog):  # noqa: F811
 
 
 def test_annonces(notifier, store, home):
-    notifier.save(["mobile_app_tel"], False, "fr", 10)
+    notifier.save({"mobile_app_tel": list(KINDS)}, list(KINDS), "fr", 10)
     notifier.client = Broker()
     rows = [order(store, n)["id"] for n in (1, 2, 3, 4)]
     notifier.new(rows[:2])
@@ -227,3 +228,20 @@ def test_capteur_de_la_prochaine_diffusion(notifier):
     empty, full = (json.loads(p) for _, p, _ in broker.sent)
     assert empty == {"debut": None, "a_venir": []} and full["chaine"] == "France 3" and len(full["a_venir"]) == 10
     assert datetime.fromisoformat(full["debut"]).tzinfo
+
+
+def test_chaque_destination_a_son_choix(notifier, store, home, monkeypatch):
+    pushed = []
+    monkeypatch.setattr(notify, "public_address", lambda url: True)
+    monkeypatch.setattr(notifier, "send_push", lambda device, payload: pushed.append((device["endpoint"], payload["body"])) or True)
+    notifier.subscribe("https://push.test/a", "k", "a", "fr", ["new"])
+    notifier.subscribe("https://push.test/b", "k", "a", "fr", [])
+    notifier.save({"famille": ["air"], "mobile_app_tel": ["done", "air"]}, ["new"], "fr")
+    broker = notifier.client = Broker()
+    row = order(store, 1)["id"]
+    show = guide_row(4_070_908_800) | {"series": "Le Feuilleton", "image": None, "sub": 7}
+    for kind, what in (("done", row), ("new", row), ("air", show)):
+        notifier.handle(kind, what)
+    assert [c[1].rsplit("/", 1)[1] for c in home] == ["mobile_app_tel", "famille", "mobile_app_tel"]
+    assert pushed == [("https://push.test/a", "En ligne : S03E01 · Titre 1")]
+    assert [json.loads(p)["event_type"] for t, p, _ in broker.sent if t.endswith("/programme")] == ["en_ligne"]

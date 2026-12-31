@@ -103,17 +103,18 @@ donne de quoi la reconnaître.
 
 ## Notifications
 
-Dans **Réglages > Notifications**, choisissez un ou plusieurs moyens. Rien n'est envoyé par défaut.
-Sont annoncés : chaque téléchargement terminé, et ce que demandent vos abonnements. **Envoyer un essai**
-vérifie les notifications de l'appareil et de Home Assistant.
+Dans **Réglages > Notifications**, un tableau dit qui reçoit quoi. Chaque ligne est une destination, chaque
+colonne un type d'annonce : **Téléchargé** (tout téléchargement terminé), **En ligne** et **Avant la télé**
+(selon les cases d'avertissement de vos abonnements). Rien n'est envoyé par défaut. **Envoyer un essai**
+vérifie les notifications des appareils et de Home Assistant.
 
-- **Sur cet appareil** : notification du navigateur, même quand la page est fermée. La page doit être
+- **Cet appareil** : notification du navigateur, même quand la page est fermée. La page doit être
   ouverte en HTTPS, de préférence par son accès direct. Sur iPhone et iPad, ajoutez-la d'abord à l'écran
   d'accueil. À activer sur chaque appareil.
-- **Par Home Assistant** : cochez un ou plusieurs services `notify`, par exemple celui de l'application
-  Home Assistant de votre téléphone. Seulement dans l'add-on.
+- **Home Assistant** : une ligne par service `notify`, dont l'application Home Assistant de
+  chaque téléphone. Seulement dans l'add-on.
 - **MQTT** : crée un appareil NidoReplay dans Home Assistant. Le broker est celui que Home Assistant
-  annonce, comme Mosquitto. Décocher retire l'appareil.
+  annonce, comme Mosquitto. Tout décocher retire l'appareil.
 
 Les notifications du navigateur passent par le service de son éditeur (Google, Mozilla, Apple ou
 Microsoft), chiffrées. L'image est chargée depuis le site de la chaîne.
@@ -126,7 +127,7 @@ Microsoft), chiffrées. L'image est chargée depuis le site de la chaîne.
 | Capteur **Dernier épisode téléchargé** | nom, fichier et taille | `nidoreplay/dernier` |
 | Capteur **Prochaine diffusion** | date et heure, chaîne et titre ; les dix prochaines dans l'attribut `a_venir` | `nidoreplay/prochaine` |
 
-`en_ligne` et `bientot` suivent les cases d'avertissement de vos abonnements. **Prochaine diffusion**
+Les types cochés pour MQTT déclenchent l'événement ; les deux capteurs sont toujours là. **Prochaine diffusion**
 compte tous les abonnements actifs.
 
 Exemple d'automatisation (vérifiez le nom de l'entité chez vous) :

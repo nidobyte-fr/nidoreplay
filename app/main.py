@@ -542,9 +542,12 @@ def save_settings(body: Settings):
 
 
 # --- Notifications ------------------------------------------------------------------
+Kind = Literal["done", "new", "air"]
+
+
 class Notifications(BaseModel):
-    ha: list[Annotated[str, StringConstraints(pattern=r"^[a-z0-9_]{1,100}$")]] = Field([], max_length=30)
-    mqtt: bool
+    ha: dict[Annotated[str, StringConstraints(pattern=r"^[a-z0-9_]{1,100}$")], list[Kind]] = Field({}, max_length=50)
+    mqtt: list[Kind]
     minutes: int = Field(15, ge=0, le=180)
     lang: Literal["fr", "en"] = "fr"
 
@@ -554,6 +557,7 @@ class Device(BaseModel):
     p256dh: str = Field(max_length=200, pattern=r"^[A-Za-z0-9_=-]+$")
     auth: str = Field(max_length=100, pattern=r"^[A-Za-z0-9_=-]+$")
     lang: Literal["fr", "en"] = "fr"
+    kinds: list[Kind] = ["done", "new", "air"]
 
 
 class Endpoint(BaseModel):
@@ -570,18 +574,18 @@ def notifications():
             logging.warning("Services notify : %s", type(err).__name__)
             error = "Home Assistant ne répond pas"
     return {"ha": config["ha"], "services": services, "error": error, "minutes": config["minutes"], "mqtt": config["mqtt"], "broker": notifier.connected() or bool(notifier.broker()),
-            "connected": notifier.connected(), "devices": [d["endpoint"] for d in notifier.devices()], "key": notifier.push_key()}
+            "connected": notifier.connected(), "devices": [{"endpoint": d["endpoint"], "kinds": d["kinds"]} for d in notifier.devices()], "key": notifier.push_key()}
 
 
 @app.put("/api/notifications")
 def save_notifications(body: Notifications):
-    notifier.save(list(dict.fromkeys(body.ha)), body.mqtt, body.lang, body.minutes)
+    notifier.save({s: kinds for s, kinds in body.ha.items() if kinds}, body.mqtt, body.lang, body.minutes)
     return {"ok": True}
 
 
 @app.post("/api/notifications/device")
 def add_device(body: Device):
-    notifier.subscribe(body.endpoint, body.p256dh, body.auth, body.lang)
+    notifier.subscribe(body.endpoint, body.p256dh, body.auth, body.lang, body.kinds)
     return {"ok": True}
 
 

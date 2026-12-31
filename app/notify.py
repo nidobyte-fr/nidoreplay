@@ -21,6 +21,7 @@ from .catalog import CatalogError
 log = logging.getLogger("nidoreplay")
 TIMEOUT = 10
 DEVICES = 20
+KINDS = ("done", "new", "air")  # téléchargement terminé, sortie en ligne, passage à la télé
 # Contact joint aux jetons VAPID, au format mailto exigé par les services push.
 CONTACT = "mailto:nidoreplay@users.noreply.github.com"
 TEXTS = {"fr": {"done": "Épisode téléchargé", "video": "Vidéo téléchargée", "new": "En ligne", "many": "{n} nouveautés en ligne", "air": "À {at} sur {channel}", "test": "Les notifications fonctionnent."},
@@ -72,8 +73,8 @@ class Notifier:
 
     # Réglages
     def config(self):
-        """Choix de l'utilisateur. En Docker, indiquer un broker suffit à activer MQTT."""
-        return {"ha": [], "mqtt": bool(os.environ.get("MQTT_HOST")), "lang": "fr", "minutes": 15} | (self.store.get("notify") or {})
+        """Ce que chaque destination reçoit ; rien : elle est éteinte. En Docker, indiquer un broker suffit à activer MQTT."""
+        return {"ha": {}, "mqtt": list(KINDS) if os.environ.get("MQTT_HOST") else [], "lang": "fr", "minutes": 15} | (self.store.get("notify") or {})
 
     def save(self, ha, use_mqtt, lang, minutes=15):
         self.store.set("notify", {"ha": ha, "mqtt": use_mqtt, "lang": lang, "minutes": minutes})
@@ -118,32 +119,32 @@ class Notifier:
     def handle(self, kind, what):
         if kind == "air":
             if time.time() < what["stop"]:
-                self.send(lambda lang: air_message(what, lang), f"nidoreplay-tv-{what['sub']}", picture(what))
-                self.publish("bientot", self._airing(what))
+                self.send(kind, lambda lang: air_message(what, lang), f"nidoreplay-tv-{what['sub']}", picture(what))
+                self.publish(kind, "bientot", self._airing(what))
             return
         rows = [r for r in map(self.store.episode, what if isinstance(what, list) else [what]) if r]
         if not rows:
             return
         row = rows[0]
         if len(rows) > 1:
-            self.send(lambda lang: (message(row)[0], TEXTS[lang]["many"].format(n=len(rows))), f"nidoreplay-{row['id']}", picture(row))
+            self.send(kind, lambda lang: (message(row)[0], TEXTS[lang]["many"].format(n=len(rows))), f"nidoreplay-{row['id']}", picture(row))
         else:
-            self.send(lambda lang: message(row, lang, kind), f"nidoreplay-{row['id']}", picture(row))
+            self.send(kind, lambda lang: message(row, lang, kind), f"nidoreplay-{row['id']}", picture(row))
         for r in rows:
-            self.publish("telecharge" if kind == "done" else "en_ligne", self._details(r))
+            self.publish(kind, "telecharge" if kind == "done" else "en_ligne", self._details(r))
         if kind == "done" and self.client:
             self.client.publish(f"{self.base}/dernier", json.dumps(self._details(row), ensure_ascii=False), qos=1, retain=True)
 
-    def send(self, words, tag, image):
-        """Envoie sur chaque canal choisi. `words` donne le titre et le texte dans une langue. Un canal en panne n'empêche pas les autres."""
+    def send(self, kind, words, tag, image):
+        """Envoie à chaque destination qui veut ce type d'annonce. `words` donne le titre et le texte dans une langue. Un canal en panne n'empêche pas les autres."""
         config = self.config()
         title, text = words(config["lang"])
-        for service in config["ha"]:
+        for service in [s for s, kinds in config["ha"].items() if kind in kinds]:
             try:
                 self.send_ha(service, title, text, tag, image)
             except (httpx.HTTPError, CatalogError) as err:
                 log.warning("Notification notify.%s : %s", service, type(err).__name__)
-        for device in self.devices():
+        for device in [d for d in self.devices() if kind in d["kinds"]]:
             title, text = words(device["lang"])
             self.send_push(device, {"title": title, "body": text, "tag": tag, "image": image})
 
@@ -213,12 +214,12 @@ class Notifier:
                 self.store.set("vapid", keys)
             return keys["public"]
 
-    def subscribe(self, endpoint, p256dh, auth, lang):
+    def subscribe(self, endpoint, p256dh, auth, lang, kinds=KINDS):
         if not public_address(endpoint):
             raise CatalogError("Ce navigateur n'a pas donné d'adresse de notification valable")
         with self.lock:
             kept = [d for d in self.devices() if d["endpoint"] != endpoint]
-            self.store.set("push", [*kept, {"endpoint": endpoint, "p256dh": p256dh, "auth": auth, "lang": lang}][-DEVICES:])
+            self.store.set("push", [*kept, {"endpoint": endpoint, "p256dh": p256dh, "auth": auth, "lang": lang, "kinds": list(kinds)}][-DEVICES:])
 
     def unsubscribe(self, endpoint):
         with self.lock:
@@ -266,7 +267,7 @@ class Notifier:
     def connect(self):
         """Met la connexion en accord avec le réglage."""
         with self.lock:
-            wanted = self.config()["mqtt"] and not self.stopping
+            wanted = bool(self.config()["mqtt"]) and not self.stopping
             if self.client and not wanted:
                 if self.client.is_connected():  # l'appareil disparaît de Home Assistant
                     sent = [self.client.publish(topic, "", qos=1, retain=True) for topic in (*self._discovery(), f"{self.base}/dernier", f"{self.base}/prochaine", f"{self.base}/etat")]
@@ -339,10 +340,10 @@ class Notifier:
         return {"serie": row["series"], "titre": row["subtitle"] or row["title"], "chaine": row["channel"], "debut": moment[0], "fin": moment[1],
                 "numero": row["number"], "image": picture(row)}
 
-    def publish(self, kind, details):
-        if self.client:
+    def publish(self, kind, event, details):
+        if self.client and kind in self.config()["mqtt"]:
             # L'événement n'est pas retenu par le broker : un redémarrage ne doit pas l'annoncer à nouveau.
-            self.client.publish(f"{self.base}/programme", json.dumps({"event_type": kind} | details, ensure_ascii=False), qos=1)
+            self.client.publish(f"{self.base}/programme", json.dumps({"event_type": event} | details, ensure_ascii=False), qos=1)
 
     def publish_next(self):
         """Capteur de la prochaine diffusion, avec les dix suivantes en attribut. Publié seulement s'il change."""

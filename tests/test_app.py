@@ -151,9 +151,9 @@ def test_suivre_un_programme_tv(client, monkeypatch):
 def test_reglages_des_notifications(user):
     seen = user.get("/api/notifications").json()
     assert seen["services"] == [] and not seen["mqtt"] and not seen["broker"] and len(seen["key"]) == 87
-    assert user.put("/api/notifications", json={"ha": ["../x"], "mqtt": False}).status_code == 422
-    assert user.put("/api/notifications", json={"ha": ["mobile_app_tel"], "mqtt": False}).status_code == 200
-    assert user.get("/api/notifications").json()["ha"] == ["mobile_app_tel"]
+    assert user.put("/api/notifications", json={"ha": {"../x": ["done"]}, "mqtt": []}).status_code == 422
+    assert user.put("/api/notifications", json={"ha": {"mobile_app_tel": ["air"], "autre": []}, "mqtt": []}).status_code == 200
+    assert user.get("/api/notifications").json()["ha"] == {"mobile_app_tel": ["air"]}
     device = {"endpoint": "https://127.0.0.1/x", "p256dh": "k", "auth": "a"}
     assert user.post("/api/notifications/device", json=device).status_code == 400
     assert "private" not in user.get("/api/notifications").text + user.get("/api/state").text

@@ -8,7 +8,7 @@
 - Le prochain passage à la télé s'affiche sur chaque abonnement, et une étoile marque les programmes
   suivis dans la grille.
 - Notifications, à activer dans les réglages : sur le téléphone ou l'ordinateur (push), par les services
-  `notify` de Home Assistant, ou par MQTT. Chaque téléchargement terminé est aussi annoncé.
+  `notify` de Home Assistant, ou par MQTT. Un tableau choisit ce que chaque destination reçoit.
 - MQTT : un événement pour vos automatisations, et deux capteurs (dernier épisode téléchargé et prochaine
   diffusion), créés tout seuls dans Home Assistant.
 - L'add-on demande maintenant l'accès à l'API de Home Assistant et au broker MQTT, pour ces envois seulement.
