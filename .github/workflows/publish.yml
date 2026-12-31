@@ -11,9 +11,7 @@ permissions:
   contents: read
 
 env:
-  ARCHITECTURES: '["amd64", "aarch64"]'
-  IMAGE_NAME: nidoreplay
-  REGISTRY_PREFIX: ghcr.io/nidobyte-fr
+  IMAGE: ghcr.io/nidobyte-fr/nidoreplay
 
 jobs:
   tests:
@@ -25,7 +23,6 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
-      matrix: ${{ steps.matrix.outputs.matrix }}
     steps:
       - uses: actions/checkout@v7
       - id: version
@@ -33,53 +30,61 @@ jobs:
           version=$(sed -n 's/^VERSION = "\(.*\)"/\1/p' app/__init__.py)
           [ "v$version" = "$GITHUB_REF_NAME" ] || { echo "::error::étiquette $GITHUB_REF_NAME, code en $version"; exit 1; }
           echo "version=$version" >> "$GITHUB_OUTPUT"
-      - id: matrix
-        uses: home-assistant/builder/actions/prepare-multi-arch-matrix@2026.09.0
-        with:
-          architectures: ${{ env.ARCHITECTURES }}
-          image-name: ${{ env.IMAGE_NAME }}
-          registry-prefix: ${{ env.REGISTRY_PREFIX }}
 
+  # Un seul paquet GHCR : chaque architecture y est envoyée sans étiquette, puis
+  # l'étiquette de version les réunit. Rien n'est visible avant la dernière étape.
   build:
     name: Image ${{ matrix.arch }}
     needs: version
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
-      id-token: write # signature Cosign
       packages: write # GHCR
     strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.version.outputs.matrix) }}
+      matrix:
+        include:
+          - { arch: amd64, os: ubuntu-latest }
+          - { arch: arm64, os: ubuntu-24.04-arm }
     steps:
       - uses: actions/checkout@v7
-      - uses: home-assistant/builder/actions/build-image@2026.09.0
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker buildx create --use
+          docker buildx build . --platform "linux/${{ matrix.arch }}" --provenance=false \
+            --build-arg BUILD_VERSION="$VERSION" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.version=$VERSION" --label "org.opencontainers.image.licenses=MIT" \
+            --output "type=image,name=$IMAGE,push-by-digest=true,name-canonical=true,push=true" --metadata-file build.json
+          jq -er '."containerimage.digest"' build.json > "${{ matrix.arch }}.txt"
+      - uses: actions/upload-artifact@v7
         with:
-          arch: ${{ matrix.arch }}
-          container-registry-password: ${{ secrets.GITHUB_TOKEN }}
-          image: ${{ matrix.image }}
-          image-tags: |
-            ${{ needs.version.outputs.version }}
-          push: true
-          version: ${{ needs.version.outputs.version }}
-          context: .
+          name: digest-${{ matrix.arch }}
+          path: ${{ matrix.arch }}.txt
 
   manifest:
     name: Image commune aux deux architectures
     needs: [version, build]
     runs-on: ubuntu-latest
     permissions:
-      id-token: write # signature Cosign
       packages: write # GHCR
     steps:
-      - uses: home-assistant/builder/actions/publish-multi-arch-manifest@2026.09.0
+      - uses: actions/download-artifact@v8
         with:
-          architectures: ${{ env.ARCHITECTURES }}
-          container-registry-password: ${{ secrets.GITHUB_TOKEN }}
-          image-name: ${{ env.IMAGE_NAME }}
-          image-tags: |
-            ${{ needs.version.outputs.version }}
-          registry-prefix: ${{ env.REGISTRY_PREFIX }}
+          pattern: digest-*
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          if docker buildx imagetools inspect "$IMAGE:$VERSION" >/dev/null 2>&1; then echo "::error::$IMAGE:$VERSION existe déjà"; exit 1; fi
+          docker buildx imagetools create --tag "$IMAGE:$VERSION" \
+            --annotation "index:org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            "$IMAGE@$(cat amd64.txt)" "$IMAGE@$(cat arm64.txt)"
+          docker buildx imagetools inspect "$IMAGE:$VERSION"
 
   release:
     name: Version GitHub
