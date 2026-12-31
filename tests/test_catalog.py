@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 import pytest
 
 from app.catalog import CatalogError, FranceTV, channel_support, clean, numbering, parse_guide
+from tests.conftest import ep
 
 
 def test_numerotation():
@@ -52,6 +53,18 @@ def test_guide():
     rows = parse_guide(gzip.compress(xml.encode()), now=datetime(2026, 12, 27, 12, tzinfo=timezone.utc))
     assert [(r["channel"], r["title"], r["subtitle"]) for r in rows] == [("France 3 HD", "Le Feuilleton", "Suite")]
     assert [channel_support(c) for c in ("France 3 HD", "Arte", "TF1", "TF1 Séries Films", "W9", "CNews")] == ["replay", "replay", "drm", "drm", "drm", "non"]
+
+
+def test_derniers_replays_de_toutes_les_chaines(catalog, site):
+    site.episodes.append(ep(9, begin_date=int(time.time()) + 3 * 86400))  # pas encore diffusé
+    items, errors = catalog.latest_all()
+    assert {i["channel"] for i in items} == {"France 3", "Arte"} and errors  # les autres chaînes sont en panne
+    assert [i["day"] for i in items] == sorted((i["day"] for i in items), reverse=True)
+    assert not {"9009", "9050"} & {i["id"] for i in items}
+    site.down = True
+    catalog.http.cache.clear()
+    with pytest.raises(CatalogError):
+        catalog.latest_all()
 
 
 class Page:

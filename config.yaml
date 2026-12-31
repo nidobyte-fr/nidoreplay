@@ -4,8 +4,8 @@ slug: "nidoreplay"
 image: "ghcr.io/nidobyte-fr/nidoreplay"
 stage: experimental
 description: >-
-  Suit vos programmes sur France TV et Arte, télécharge les nouveaux épisodes en
-  replay et les range pour Plex, Emby ou Jellyfin.
+  Replays de France TV et d'Arte et programme TV de la TNT, avec téléchargement
+  automatique des nouveaux épisodes, rangés pour Plex, Emby ou Jellyfin.
 url: "https://github.com/nidobyte-fr/hassio-addons/tree/main/NidoReplay"
 arch:
   - aarch64

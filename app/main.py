@@ -253,6 +253,9 @@ def programs(cid: str):
 
 @app.get("/api/channels/{cid}/latest")
 def latest(cid: str):
+    if cid == "all":
+        items, errors = catalog.latest_all()
+        return {"items": _mark(items), "errors": errors}
     return {"items": _mark(catalog.latest(cid))}
 
 

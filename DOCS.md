@@ -5,7 +5,16 @@
 1. Ajoutez le partage de vos séries dans Home Assistant : **Paramètres > Système > Stockage >
    Ajouter un stockage réseau**, usage **Média**, avec un compte qui peut y écrire.
 2. Ouvrez **NidoReplay** dans le panneau latéral, puis **Réglages > Dossier des séries**.
-3. Dans **Catalogue**, choisissez un programme, puis **Télécharger automatiquement**.
+3. Dans **Replays**, choisissez une chaîne, **Programmes**, puis **Télécharger automatiquement**.
+
+## Replays et programme TV
+
+**Replays** s'ouvre sur les dernières vidéos de toutes les chaînes, classées par jour. Choisissez une
+chaîne pour voir aussi la liste de ses programmes, ou cherchez un titre. Une vidéo se télécharge en un
+clic, sans abonnement.
+
+**Programme TV** montre la grille de la TNT, de la veille à la semaine suivante, ouverte sur le moment
+de la journée. **Trouver en replay** cherche l'émission sur les chaînes prises en charge.
 
 ## Abonnements
 

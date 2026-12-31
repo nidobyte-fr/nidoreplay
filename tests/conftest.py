@@ -40,6 +40,8 @@ class Site:
             shows = [{"type": "program", "label": "Le Feuilleton", "program_path": "france-3_le-feuilleton"},
                      {"type": "program", "label": "Autre émission", "program_path": "france-3_autre"}]
             return httpx.Response(200, json={"items": shows[page:page + 1], "cursor": {"next": 1 if page == 0 else None}})
+        if path == "/generic/taxonomy/france-3/contents":
+            return httpx.Response(200, json={"collections": [{"items": self.episodes}]})
         if path == "/generic/taxonomy/france-3_le-feuilleton/contents":
             return httpx.Response(200, json={"items": self.episodes, "cursor": {"next": None}})
         if path == "/apps/search":

@@ -16,6 +16,7 @@ import re
 import time
 import unicodedata
 import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 
 import httpx
@@ -421,7 +422,28 @@ class Catalog:
 
     def latest(self, cid):
         c, source = self.channel(cid)
-        return [v for v in source.latest(c["path"]) if not is_extract(v)]
+        return [{**v, "channel": c["name"]} for v in source.latest(c["path"]) if not is_extract(v)]
+
+    def latest_all(self):
+        """Derniers replays de toutes les chaînes, du plus récent au plus ancien. Une chaîne en panne n'empêche pas les autres."""
+        def one(c):
+            try:
+                return self.latest(c["id"]), None
+            except CatalogError as err:
+                log.warning("Derniers replays de %s : %s", c["name"], err)
+                return [], str(err)
+
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            results = list(pool.map(one, CHANNELS))
+        today, out = datetime.now().date().isoformat(), {}
+        for items, _ in results:
+            for v in items:
+                if not v["day"] or v["day"] <= today:
+                    out.setdefault((v["source"], v["id"]), v)
+        errors = sorted({err for _, err in results if err})
+        if errors and not out:
+            raise CatalogError(" ; ".join(errors))
+        return sorted(out.values(), key=lambda v: v["day"] or "", reverse=True), errors
 
     def search(self, term, sources=None):
         out, errors = [], []
