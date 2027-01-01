@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.5
+
+- Corrigé : sur Android, l'icône des notifications montre l'écran de NidoReplay au lieu d'un carré vide.
+- Corrigé : Home Assistant ne prend plus l'arrêt de l'app pour un plantage.
+
 ## 0.4.4
 
 - Plex, Emby et Jellyfin : connectez votre serveur dans les réglages, et sa bibliothèque est analysée après
