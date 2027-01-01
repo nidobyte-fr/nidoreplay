@@ -1,7 +1,7 @@
 # Copier .env.example sous le nom .env, le remplir, puis : docker compose up -d
 services:
   nidoreplay:
-    image: ghcr.io/nidobyte-fr/nidoreplay:${NIDOREPLAY_VERSION:-0.5.0}
+    image: ghcr.io/nidobyte-fr/nidoreplay:${NIDOREPLAY_VERSION:-0.4.4}
     container_name: nidoreplay
     restart: unless-stopped
     environment:

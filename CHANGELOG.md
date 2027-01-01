@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.0
+## 0.4.4
 
 - Plex, Emby et Jellyfin : connectez votre serveur dans les réglages, et sa bibliothèque est analysée après
   chaque téléchargement.
