@@ -1,4 +1,5 @@
 import json
+import shutil
 import sys
 import threading
 import time
@@ -362,3 +363,81 @@ def test_ancien_sous_dossier_en_double(engine, store, media):
     store.ep_set(row["id"], status="fait", folder=str(show), file=str(show / "Le Feuilleton" / "Season 03" / name))
     seen = store.episode(row["id"])
     assert engine.whereabouts(seen) == "" and seen["file"] == str(show / "Season 03" / name)
+
+
+def test_dossier_supprime_par_plex_puis_recree(engine, store, media):
+    folder = media / "nas" / "serie" / "Le Feuilleton"
+    folder.mkdir(parents=True)
+    (media / "nas" / "serie" / "Autre").mkdir()
+    store.set("settings", {"folder": str(folder), "min_free_gb": 0})
+    engine.fetch(order(store, 1))
+    row = store.rows("SELECT * FROM episodes")[0]
+    shutil.rmtree(folder)
+    assert engine.vanished(folder) and engine.whereabouts(row) == "gone"
+    found = engine.contents()
+    assert not found["missing"] and found["vanished"] == [str(folder)]
+    engine.whereabouts(store.rows("SELECT * FROM episodes")[0])
+    assert [j["kind"] for j in store.journal()].count("gone") == 1  # noté une seule fois
+    store.ep_set(row["id"], status="attente")
+    engine.fetch(store.episode(row["id"]))
+    row = store.episode(row["id"])
+    assert row["status"] == "fait" and Path(row["file"]).parent == folder / "Season 03" and row["gone"] is None
+    assert "folder" in [j["kind"] for j in store.journal()]
+
+
+def test_rien_n_est_ecrit_sans_le_partage(engine, store, media):
+    # Point de montage vide, absent, ou dossier directement sous l'emplacement autorisé : le partage manque peut-être.
+    (media / "nas").mkdir()
+    for folder in (media / "nas" / "Le Feuilleton", media / "nas" / "serie" / "Le Feuilleton", media / "partage"):
+        store.set("settings", {"folder": str(folder), "min_free_gb": 0})
+        store.run("DELETE FROM episodes")
+        engine.fetch(order(store, 1))
+        row = store.rows("SELECT * FROM episodes")[0]
+        assert row["status"] == "attente" and "partage" in row["message"] and not folder.exists()
+        assert engine.whereabouts(row | {"file": str(folder / "x.mp4")}) == "away"
+
+
+def test_heure_de_depart(engine, store):
+    now = datetime(2027, 1, 1, 9, 56)
+    row = {"urgent": 0, "next_try": 0}
+    assert engine.starts(row, now) is None
+    store.set("settings", {"window": ["18:00", "19:00"]})
+    at = lambda *x: datetime(2027, 1, *x).timestamp()  # noqa: E731
+    assert engine.starts(row, now) == at(1, 18, 0)
+    assert engine.starts(row, datetime(2027, 1, 1, 18, 30)) is None
+    assert engine.starts(row | {"next_try": at(1, 19, 10)}, now) == at(2, 18, 0)  # nouvel essai après la plage
+    assert engine.starts(row | {"urgent": 1}, now) is None
+
+
+def test_journal_d_un_episode(engine, store):
+    store.set("settings", store.settings() | {"window": ["00:00", "00:01"]})
+    sub = follow(store, pick="last", last=1)
+    engine.check(sub, manual=True)
+    check = store.journal()[0]
+    assert check["kind"] == "check" and check["data"]["added"] == 1 and check["data"]["manual"] and check["data"]["episodes"] == [[3, 5, "Titre 5"]]
+    order(store, 1)
+    store.run("UPDATE episodes SET status='attente', urgent=1 WHERE video_id='9001'")
+    engine.fetch(store.rows("SELECT * FROM episodes WHERE video_id='9001'")[0])
+    done = store.rows("SELECT * FROM episodes WHERE status='fait'")[0]
+    assert abs(done["done"] - time.time()) < 5
+    engine.delete(done["id"])
+    assert [j["kind"] for j in store.journal(("begin", "done", "deleted"))] == ["deleted", "done", "begin"]
+    assert not store.journal(problems=True)
+    engine.fail(store.rows("SELECT * FROM episodes WHERE status='attente'")[0], "Panne")
+    assert store.journal(problems=True)[0]["data"]["error"] == "Panne"
+    newest = store.journal(limit=1)[0]["id"]
+    assert all(j["id"] < newest for j in store.journal(before=newest))
+
+
+def test_base_de_la_0_4(tmp_path):
+    import sqlite3
+
+    from app.store import SCHEMA, Store
+    db = sqlite3.connect(tmp_path / "a.db")
+    db.executescript(SCHEMA)
+    db.execute("INSERT INTO episodes (source, video_id, data, status, created, updated) VALUES ('francetv', '1', '{}', 'fait', 1, 42), ('francetv', '2', '{}', 'attente', 1, 43)")
+    db.commit()
+    db.close()
+    for _ in range(2):  # une seconde ouverture ne change rien
+        rows = Store(str(tmp_path / "a.db")).rows("SELECT done, gone FROM episodes ORDER BY id")
+        assert rows == [{"done": 42, "gone": None}, {"done": None, "gone": None}]

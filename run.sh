@@ -11,6 +11,4 @@ if [ -f /data/options.json ]; then
 fi
 
 cd /opt/nidoreplay
-# --no-proxy-headers : l'adresse vue est celle de la connexion réelle, c'est elle
-# qui prouve que la requête vient du proxy Ingress.
-exec python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8099 --no-proxy-headers --no-server-header --log-level warning
+exec python3 -m app

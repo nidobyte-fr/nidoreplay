@@ -207,16 +207,24 @@ class Notifier:
 
     def send(self, kind, words, tag, image):
         """Envoie à chaque destination qui veut ce type d'annonce. `words` donne le titre et le texte dans une langue. Un canal en panne n'empêche pas les autres."""
-        config = self.config()
+        config, sent, failed = self.config(), 0, 0
         title, text = words(config["lang"])
+        said = [title, text]
         for service in [s for s, kinds in config["ha"].items() if kind in kinds]:
             try:
                 self.send_ha(service, title, text, tag, image)
+                sent += 1
             except (httpx.HTTPError, CatalogError) as err:
                 log.warning("Notification notify.%s : %s", service, type(err).__name__)
+                failed += 1
         for device in [d for d in self.devices() if kind in d["kinds"]]:
             title, text = words(device["lang"])
-            self.send_push(device, {"title": title, "body": text, "tag": tag, "image": image})
+            if self.send_push(device, {"title": title, "body": text, "tag": tag, "image": image}):
+                sent += 1
+            else:
+                failed += 1
+        if sent or failed:
+            self.store.note("sent", said[0], said[1], "warn" if failed else "info", sent=sent, failed=failed)
 
     def test(self):
         """Message d'essai sur tous les canaux choisis : (envoyés, en échec)."""

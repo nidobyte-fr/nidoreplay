@@ -4,7 +4,7 @@ self.addEventListener("activate", event => event.waitUntil(self.clients.claim())
 self.addEventListener("push", event => {
   let data = {};
   try { data = event.data.json(); } catch { /* message vide */ }
-  event.waitUntil(self.registration.showNotification(data.title || "NidoReplay", { body: data.body || "", tag: data.tag, image: data.image || undefined, icon: "icon-192.png", badge: "icon-192.png" }));
+  event.waitUntil(self.registration.showNotification(data.title || "NidoReplay", { body: data.body || "", tag: data.tag, image: data.image || undefined, icon: "icon-192.png", badge: "icon-badge.png" }));
 });
 self.addEventListener("notificationclick", event => {
   event.notification.close();

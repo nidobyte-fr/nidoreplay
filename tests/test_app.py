@@ -1,6 +1,10 @@
 import ast
 import json
+import os
 import re
+import socket
+import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -202,3 +206,49 @@ def test_tout_est_traduit():
     messages = set(_server_messages())
     assert len(messages) > 40
     assert not [m for m in messages if m not in english and not any(re.search(p, m) for p in patterns)]
+
+
+def test_journal_et_serveurs(user):
+    assert user.get("/api/journal").json()["items"][-1]["kind"] == "started"
+    assert user.get("/api/journal?group=inconnu").status_code == 422
+    assert user.get("/api/servers").json() == {}
+    for url in ("ftp://x", "http://a@b", "http://x/?a=1", ""):
+        assert user.put("/api/servers/plex", json={"url": url, "token": "x"}).status_code == 422
+    assert user.put("/api/servers/kodi", json={"url": "http://x", "token": "x"}).status_code == 422
+    assert user.post("/api/servers/plex/scan").status_code == 400
+
+
+def test_file_dans_l_ordre_des_telechargements(user):
+    from app import main
+    from tests.conftest import ep
+    france = main.catalog.sources["francetv"]
+    for n in (8, 7, 6):
+        main.store.add_episode(france.item(ep(n, begin_date=1_798_000_000)), "attente", series="Ordre")
+    assert [e["episode"] for e in user.get("/api/state").json()["episodes"] if e["series"] == "Ordre"] == [6, 7, 8]
+    main.store.run("DELETE FROM episodes WHERE series='Ordre'")
+
+
+def test_icone_de_notification(user):
+    """Android n'en garde que la transparence : une image sans canal alpha y devient un carré."""
+    assert 'badge: "icon-badge.png"' in user.get("/sw.js").text
+    image = user.get("/icon-badge.png").content
+    assert image.startswith(b"\x89PNG") and image[25] == 6  # type 6 : couleurs et transparence
+
+
+def test_arret_propre(tmp_path):
+    """SIGTERM termine avec le code 0, comme le superviseur de Home Assistant l'attend."""
+    if sys.platform == "win32":
+        pytest.skip("signal absent de Windows")
+    env = os.environ | {"NIDOREPLAY_DATA": str(tmp_path), "NIDOREPLAY_ROOTS": str(tmp_path), "NIDOREPLAY_NO_WORKER": "1"}
+    server = subprocess.Popen([sys.executable, "-m", "app"], env=env, cwd=Path(__file__).parent.parent)
+    try:
+        for _ in range(100):
+            try:
+                socket.create_connection(("127.0.0.1", 8099), 1).close()
+                break
+            except OSError:
+                time.sleep(0.1)
+        server.terminate()
+        assert server.wait(15) == 0
+    finally:
+        server.kill()

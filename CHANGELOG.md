@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.4.5
+
+- Corrigé : sur Android, l'icône des notifications montre l'écran de NidoReplay au lieu d'un carré vide.
+- Corrigé : Home Assistant ne prend plus l'arrêt de l'app pour un plantage.
+
+## 0.4.4
+
+- Plex, Emby et Jellyfin : connectez votre serveur dans les réglages, et sa bibliothèque est analysée après
+  chaque téléchargement.
+- Journal : un nouvel onglet montre 90 jours d'actions, dont les vidéos supprimées par un autre logiciel.
+- Épisodes en attente : l'heure prévue du téléchargement est affichée partout, et annoncée après **Vérifier**.
+- Dates expliquées : mise en ligne par la chaîne, découverte par NidoReplay, téléchargement.
+- Corrigé : un dossier de série supprimé, par exemple par Plex, est recréé au téléchargement suivant. Rien n'est
+  créé si le partage réseau semble absent, pour ne pas remplir le disque du système.
+- Corrigé : la liste des téléchargements suit l'ordre dans lequel ils seront faits.
+
 ## 0.4.3
 
 - Installation sans conteneur : avec un Python trop ancien, `start.py` indique la version nécessaire au lieu de s'arrêter sur une erreur.

@@ -98,7 +98,10 @@ abonnements ; une vidéo demandée à la main part tout de suite. Le fichier est
 caché `.nidoreplay` à côté de la destination, puis déplacé une fois complet.
 
 Le dossier choisi est celui qui contient vos séries : un sous-dossier par série y est utilisé ou créé.
-Vous pouvez aussi choisir directement le dossier de la série, s'il porte son nom.
+Vous pouvez aussi choisir directement le dossier de la série, s'il porte son nom. Supprimé entre-temps, par
+exemple par un serveur multimédia qui efface les vidéos vues, il est recréé au téléchargement suivant. Il ne
+l'est pas si son dossier parent est absent ou vide : le partage réseau est peut-être débranché, et la vidéo
+remplirait le disque du système. Il ne l'est pas non plus s'il est directement dans `/media` ou `/share`.
 
 Rangement : `Série/Season 01/Série - S01E02 - Titre.mp4`, ou la date de diffusion quand l'épisode
 n'est pas numéroté : `Série/Season 2026/Série - 2026-12-27 - Titre.mp4`.
@@ -107,11 +110,20 @@ Les vidéos sont toujours enregistrées en `.mp4`. L'image et le son ne sont pas
 qualité de la chaîne. Si elle propose plusieurs encodages à la même définition, H.264 et AAC sont
 choisis, car ce sont les plus largement lus.
 
-La liste se trie par date de téléchargement, titre, date de diffusion, taille ou état ; la flèche inverse
+La liste se trie par date de téléchargement, titre, date de mise en ligne, taille ou état ; la flèche inverse
 l'ordre. Ce qui est en cours ou en attente reste en tête. Les 200 lignes les plus récentes sont affichées.
 
 Vous pouvez déplacer ou renommer une vidéo dans le dossier de sa série : elle est retrouvée par son nom,
-sinon par son numéro d'épisode, sa date ou son titre. Ailleurs, elle est indiquée **Fichier introuvable**.
+sinon par son numéro d'épisode, sa date ou son titre. Ailleurs, elle est indiquée **N'est plus dans le dossier**.
+
+### Les dates d'un épisode
+
+- **En ligne** : jour où la chaîne a mis le replay en ligne.
+- **Repéré** (l'œil) : première fois que NidoReplay l'a vu, lors d'une vérification.
+- **Téléchargé** : fin du téléchargement. **Téléchargement prévu** pour un épisode qui attend.
+
+Une date écrite dans le titre vient de la chaîne, souvent celle du passage à la télé : un feuilleton peut être
+en ligne plusieurs jours avant.
 
 ## Mes vidéos
 
@@ -181,6 +193,26 @@ environ un message **Programmé** par jour, puisque le guide avance d'un jour à
 Les notifications du navigateur passent par le service de son éditeur (Google, Mozilla, Apple ou
 Microsoft), chiffrées. L'image est chargée depuis le site de la chaîne.
 
+## Plex, Emby et Jellyfin
+
+Dans **Réglages > Serveurs multimédias**, connectez votre serveur avec son adresse et sa clé. Après un
+téléchargement, NidoReplay lui demande d'analyser sa bibliothèque, et l'épisode y apparaît. Quand plusieurs
+épisodes d'une série se suivent, une seule demande part à la fin, au plus tard dix minutes après le premier.
+
+- **Plex** : le [jeton](https://support.plex.tv/articles/204059436-finding-an-authentication-token-x-plex-token/)
+  du compte propriétaire. Une fois connecté, vous pouvez choisir la bibliothèque à analyser.
+- **Emby et Jellyfin** : une clé API, créée dans leur tableau de bord. Toutes les bibliothèques sont analysées.
+
+Le serveur doit voir le dossier où NidoReplay range les vidéos. S'il ne répond pas, trois nouveaux essais
+suivent en une demi-heure environ. Son adresse peut être sur le réseau local, puisque c'est là que se trouve un
+serveur multimédia : NidoReplay n'y envoie que ces demandes, sans suivre de redirection.
+
+## Journal
+
+L'onglet **Journal** garde 90 jours d'actions : vérifications, téléchargements, échecs, fichiers supprimés ou
+déplacés, même par un autre logiciel, notifications et demandes aux serveurs. Une suppression faite ailleurs
+est notée quand la page est ouverte, à l'heure où NidoReplay la constate.
+
 ## MQTT dans Home Assistant
 
 | Entité | Contenu | Sujet |
@@ -227,6 +259,9 @@ menu du navigateur, choisissez **Installer l'application** ou **Ajouter à l'éc
 
 Les vignettes des programmes sont chargées par votre navigateur depuis les sites des chaînes, qui
 voient donc son adresse IP. La page fonctionne aussi sans elles.
+
+La clé d'un serveur multimédia est gardée dans le dossier de données, donc dans ses sauvegardes. Elle n'est
+jamais affichée, et n'est envoyée qu'à ce serveur.
 
 ## Sources
 

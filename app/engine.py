@@ -76,6 +76,14 @@ def in_window(window, now) -> bool:
     return low <= t < high if low < high else t >= low or t < high
 
 
+def opening(window, at):
+    """Premier moment, à partir de `at`, où la plage de téléchargement est ouverte."""
+    if in_window(window, at):
+        return at
+    slot = at.replace(hour=int(window[0][:2]), minute=int(window[0][3:]), second=0, microsecond=0)
+    return slot if slot >= at else slot + timedelta(days=1)
+
+
 def safe(name, limit=120) -> str:
     name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', " ", name or "")
     name = re.sub(r"\s+", " ", name).strip(" .")
@@ -183,6 +191,38 @@ class Engine:
             raise CatalogError("Dossier hors des emplacements autorisés")
         return p
 
+    def vanished(self, folder: Path) -> bool:
+        """Dossier supprimé, par exemple par un serveur multimédia qui l'a vidé, et que l'app peut recréer.
+
+        À ne pas confondre avec un partage réseau absent : écrire à sa place remplirait le disque du système.
+        Il faut donc que le dossier parent soit bien là : inscriptible, et soit monté, soit non vide."""
+        parent, roots = folder.parent, [r.resolve() for r in self.roots]
+        try:
+            if folder.exists() or parent in roots or not parent.is_dir() or not os.access(parent, os.W_OK):
+                return False
+            inside = [p for p in (parent, *parent.parents) if any(r in p.parents for r in roots)]
+            return any(os.path.ismount(p) for p in inside) or any(parent.iterdir())
+        except OSError:
+            return False
+
+    def starts(self, row, now=None):
+        """Heure prévue d'un téléchargement en attente ; None s'il peut partir tout de suite."""
+        now = now or datetime.now()
+        at = max(now, datetime.fromtimestamp(row["next_try"]))
+        if not row["urgent"]:
+            at = opening(self.store.settings()["window"], at)
+        return at.timestamp() if at > now else None
+
+    def next_start(self, sub_id):
+        """Heure prévue du premier téléchargement en attente d'un abonnement."""
+        found = [self.starts(r) for r in self.store.rows("SELECT next_try, urgent FROM episodes WHERE sub_id=? AND status='attente'", sub_id)]
+        return None if None in found else min(found, default=None)
+
+    def note(self, kind, row, level="info", **data):
+        """Action du journal qui concerne un épisode."""
+        item = json.loads(row["data"])
+        self.store.note(kind, row["series"] or item["program"], item["title"], level, season=row["season"], episode=row["episode"], **data)
+
     # yt-dlp
     @property
     def library(self):
@@ -283,7 +323,7 @@ class Engine:
         if not folder:
             raise CatalogError("Aucun dossier de destination choisi")
         base = self.folder(folder)
-        if not base.is_dir():
+        if not base.is_dir() and not self.vanished(base):
             raise CatalogError("Dossier introuvable : le partage du NAS est-il monté ?")
         show, files = show_dir(base, sub["name"]), []
         for f in self.owned(sub):
@@ -359,7 +399,8 @@ class Engine:
             usage = shutil.disk_usage(base)
             disks.setdefault((usage.total, usage.free), {"path": str(base), "free": usage.free})
         return {"shows": shows, "size": sum(g["size"] for g in shows), "count": sum(len(g["files"]) for g in shows), "disks": list(disks.values()),
-                "missing": [str(b) for b in self.bases() if not b.is_dir()], "leftovers": self.leftovers()}
+                "missing": [str(b) for b in self.bases() if not b.is_dir() and not self.vanished(b)],
+                "vanished": [str(b) for b in self.bases() if self.vanished(b)], "leftovers": self.leftovers()}
 
     def leftovers(self):
         """Fichiers de travail qu'aucun téléchargement en attente ou en cours ne reprendra."""
@@ -380,8 +421,11 @@ class Engine:
 
     def clean(self):
         """Efface les restes de téléchargements."""
-        for left in self.leftovers():
+        lost = self.leftovers()
+        for left in lost:
             self._drop(Path(left["path"]))
+        if lost:
+            self.store.note("clean", size=sum(x["size"] for x in lost))
         return self.leftovers()
 
     @staticmethod
@@ -402,23 +446,33 @@ class Engine:
         """Où est le fichier d'un épisode téléchargé : "" (à sa place, ou retrouvé), "away" (dossier injoignable) ou "gone"."""
         file = Path(row["file"])
         if file.exists():
+            if row["gone"]:
+                self.store.run("UPDATE episodes SET gone=NULL WHERE id=?", row["id"])
             return ""
         folder = row["folder"] or self.store.settings()["folder"]
         if folder and not Path(folder).is_dir():
-            return "away"
+            return self._lost(row) if self.vanished(Path(folder)) else "away"
         # Parcourir un partage réseau est lent, et la page se rafraîchit souvent : une recherche toutes les cinq minutes au plus.
         if time.time() - self.looked.get(row["id"], 0) < 300:
             return "gone"
         self.looked[row["id"]] = time.time()
         found = self._find(row, file, folder)
         if not found:
-            return "gone"
+            return self._lost(row)
+        self.note("moved", row, file=str(found))
         log.info("Déplacé : %s est maintenant %s", file, found)
         # Sans passer par ep_set : la date de téléchargement ne change pas.
-        self.store.run("UPDATE episodes SET file=? WHERE id=? AND file=?", str(found), row["id"], row["file"])
+        self.store.run("UPDATE episodes SET file=?, gone=NULL WHERE id=? AND file=?", str(found), row["id"], row["file"])
         row["file"] = str(found)
         self.looked.pop(row["id"], None)
         return ""
+
+    def _lost(self, row) -> str:
+        """Fichier supprimé par un autre logiciel : noté une seule fois dans le journal."""
+        if not row["gone"]:
+            self.store.run("UPDATE episodes SET gone=? WHERE id=?", time.time(), row["id"])
+            self.note("gone", row, file=row["file"])
+        return "gone"
 
     def _find(self, row, file, folder):
         """Fichier déplacé ou renommé dans le dossier de sa série : même nom, sinon même épisode."""
@@ -450,7 +504,9 @@ class Engine:
         for sub in self.store.subs():
             if path in self.owned(sub):
                 return self.delete_media(sub, str(path))
-        return self._erase(path, self._home(path))
+        self._erase(path, self._home(path))
+        self.store.note("deleted", file=str(path))
+        return None
 
     def _home(self, path):
         """Dossier de destination qui contient cette vidéo : lui n'est jamais supprimé, même vide."""
@@ -465,6 +521,7 @@ class Engine:
         if mine:
             return self.delete(mine[0]["id"])
         self._erase(media, self.folder(sub["folder"] or self.store.settings()["folder"]))
+        self.store.note("deleted", sub["name"], file=path)
         # Supprimé volontairement : « Rattraper » ne doit pas le reprendre.
         for row in self.store.rows("SELECT id, data FROM episodes WHERE sub_id=? AND status='ignore'", sub["id"]):
             if has([media.stem], json.loads(row["data"]), sub["name"]):
@@ -473,7 +530,7 @@ class Engine:
 
     def catch_up(self, sub_id, count):
         """Reprend, parmi les derniers épisodes en ligne, ceux qui manquent. Un épisode déjà téléchargé puis supprimé ne manque pas."""
-        self.check(sub_id)
+        self.check(sub_id, manual=True)
         sub = self.store.subs(sub_id)[0]
         latest = [i for i, kept, *_ in self.preview(sub) if kept][:count]
         names, added = [f.stem for f in self.owned(sub)], 0
@@ -482,10 +539,12 @@ class Engine:
             if row and row[0]["status"] in ("ignore", "annule", "erreur") and row[0]["message"] != "Rediffusion" and not has(names, i, sub["name"]):
                 self.store.ep_set(row[0]["id"], status="attente", tries=0, next_try=0, message="", folder=sub["folder"], series=sub["name"], sub_id=sub_id)
                 added += 1
+        if added:
+            self.store.note("catchup", sub["name"], n=added)
         self.wake.set()
         return added
 
-    def check(self, sub_id):
+    def check(self, sub_id, manual=False):
         with self.check_lock:
             found = self.store.subs(sub_id)
             if not found:
@@ -496,11 +555,13 @@ class Engine:
             try:
                 items = self.preview(sub)
             except CatalogError as err:
+                if manual or sub["message"] != str(err):  # une panne qui dure n'est notée qu'une fois
+                    self.store.note("check", sub["name"], level="error", manual=manual, error=str(err))
                 self.store.sub_set(sub_id, message=str(err))
                 raise
             finally:
                 self.checking = ""
-            added, fresh = 0, []
+            added, fresh, numbers = 0, [], []
             for item, kept, chosen, here in items:
                 if not kept:
                     # Gardé en mémoire : assouplir un critère plus tard ne lance pas tout l'historique.
@@ -514,7 +575,9 @@ class Engine:
                 status = "attente" if wanted and not again else "ignore"
                 note = "" if status == "attente" else "Rediffusion" if again else "Déjà dans le dossier" if here else "Déjà en ligne avant l'abonnement" if sub["download"] or not sub["last_ok"] else "Nouvelle sortie, non téléchargée"
                 if self.store.add_episode(item, status, sub_id, sub["folder"], sub["name"], message=note):
-                    added += status == "attente"
+                    if status == "attente":
+                        added += 1
+                        numbers.append([item["season"], item["episode"], item["title"]])
                     if sub["last_ok"] and not again and not here:
                         fresh.append(item)
             if fresh and sub["alert_new"]:
@@ -522,6 +585,8 @@ class Engine:
             empty = "" if items or sub["kind"] == "tv" else "Aucun épisode en ligne pour le moment"
             self.store.sub_set(sub_id, last_ok=time.time(), message=empty)
             log.info("%s : %d épisode(s) en ligne, %d à télécharger", sub["name"], len(items), added)
+            if sub["kind"] != "tv":
+                self.store.note("check", sub["name"], manual=manual, online=len(items), added=added, episodes=numbers[:10], start=self.next_start(sub_id) if added else None)
             self.wake.set()
             return added
 
@@ -590,16 +655,19 @@ class Engine:
     def fail(self, row, message, final=False):
         tries = row["tries"] + 1
         again = not final and tries < TRIES
+        self.note("failed", row, "warn" if again else "error", error=message, retry=time.time() + 3600 * tries if again else None)
         self.store.ep_set(row["id"], status="attente" if again else "erreur", tries=tries, message=message,
                           next_try=time.time() + 3600 * tries if again else 0)
         if not again:
             self._drop_work(row)
 
-    def cancel(self, ep_id):
+    def cancel(self, ep_id, quiet=False):
         with self.store.lock:
             row = self.store.episode(ep_id)
             if row and row["status"] in ("attente", "encours", "erreur"):
                 self.store.ep_set(ep_id, status="annule", message="")
+                if not quiet:
+                    self.note("cancelled", row)
                 if row["status"] != "encours":  # sinon, le téléchargement interrompu nettoie lui-même
                     self._drop_work(row)
         current, process = self.current, self.process
@@ -625,11 +693,15 @@ class Engine:
 
     def delete(self, ep_id):
         """Supprime le fichier et ses sous-titres. L'épisode reste connu : il ne sera pas repris."""
-        self.cancel(ep_id)
+        self.cancel(ep_id, quiet=True)
         row = self.store.episode(ep_id)
         if row and row["file"]:
             path = self.folder(row["file"])
+            there = path.is_file()
             self._erase(path, self._home(path))
+            self.note("deleted" if there else "removed", row, file=row["file"])
+        elif row:
+            self.note("removed", row)
         self.store.ep_set(ep_id, status="supprime", message="")
 
     def fetch(self, row):
@@ -638,6 +710,13 @@ class Engine:
             base = self.folder(row["folder"] or settings["folder"])
         except CatalogError as err:
             return self.fail(row, str(err), final=True)
+        if self.vanished(base):
+            try:
+                base.mkdir()
+            except OSError:
+                return self.fail(row, "Écriture refusée dans le dossier")
+            log.info("Dossier recréé : %s", base)
+            self.store.note("folder", row["series"], file=str(base))
         if not base.is_dir():
             return self.fail(row, "Dossier introuvable : le partage du NAS est-il monté ?")
         if shutil.disk_usage(base).free < settings["min_free_gb"] * 1e9:
@@ -674,6 +753,8 @@ class Engine:
                     self._drop(work)
                     return None
                 self.store.ep_set(row["id"], status="encours", message="")
+            self.note("begin", row, manual=bool(row["urgent"]))
+            began = time.time()
             self.current = {"id": row["id"], "percent": None, "speed": None}
             self.process = subprocess.Popen([*args, "--", url], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
                                             env=self.env(), stdin=subprocess.DEVNULL)
@@ -694,11 +775,12 @@ class Engine:
                 return None
             if "DRM" in text:
                 self._drop(work)
+                self.note("failed", row, "error", error="Replay protégé par DRM : téléchargement impossible", retry=None)
                 return self.store.ep_set(row["id"], status="drm", message="Replay protégé par DRM : téléchargement impossible")
             log.warning("yt-dlp, épisode %s : %s", row["id"], text[-1500:])
             errors = [x for x in tail if x.startswith("ERROR:")]
             return self.fail(row, re.sub(r"^ERROR:\s*(\[[^\]]+\]\s*)?", "", errors[-1])[:300] if errors else "yt-dlp a échoué, voir le journal")
-        return self._store(row, item, base, work, text)
+        return self._store(row, item, base, work, text, began)
 
     def _line(self, line, tail):
         if not line.startswith("@@"):
@@ -716,10 +798,11 @@ class Engine:
         if self.current is not None:
             self.current.update(percent=min(100, round(100 * done / total)) if done and total else None, speed=number(speed))
 
-    def _store(self, row, item, base, work, text=""):
+    def _store(self, row, item, base, work, text="", began=None):
         files = [f for f in work.iterdir() if f.suffix in VIDEO]
         if not files and "does not pass filter" in text:
             self._drop(work)
+            self.note("skipped", row, error="Trop court : extrait ou bande-annonce")
             return self.store.ep_set(row["id"], status="ignore", message="Trop court : extrait ou bande-annonce")
         if not files:
             return self.fail(row, "Aucun fichier vidéo produit")
@@ -747,7 +830,8 @@ class Engine:
             log.warning("Rangement : %s", err)
             return self.fail(row, "Impossible de ranger le fichier dans le dossier")
         self._drop(work)
-        self.store.ep_set(row["id"], status="fait", file=str(final), size=size, message="", season=season, episode=episode, day=day)
+        self.store.ep_set(row["id"], status="fait", file=str(final), size=size, message="", season=season, episode=episode, day=day, done=time.time(), gone=None)
+        self.note("done", row | {"season": season, "episode": episode}, file=str(final), size=size, seconds=round(time.time() - began) if began else None)
         log.info("Téléchargé : %s", final)
         self.on_done(row["id"])
         return None
