@@ -1,0 +1,26 @@
+name: Essai sous macOS
+
+# À part des autres essais : les machines macOS de GitHub manquent souvent, et la
+# publication n'attend pas celui-ci. Un échec reste visible et à corriger.
+
+on:
+  pull_request: {}
+  push:
+    branches: [dev, main]
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  serveur:
+    name: Serveur sans conteneur (macos-latest)
+    runs-on: macos-latest
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: python .github/scripts/essai_serveur.py
