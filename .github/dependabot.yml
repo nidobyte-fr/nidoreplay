@@ -1,10 +1,24 @@
+# Dependabot (cahier des charges, §11) : une montée groupée par mois, vers dev.
+# Les correctifs de sécurité n'attendent pas ce calendrier. Ils arrivent à part,
+# sur la branche par défaut (main) : target-branch ne s'applique pas à eux.
 version: 2
 updates:
   - package-ecosystem: pip
     directory: /
-    schedule: { interval: weekly }
+    schedule: { interval: monthly }
     target-branch: dev
+    groups:
+      python: { patterns: ["*"] }
   - package-ecosystem: github-actions
     directory: /
-    schedule: { interval: weekly }
+    schedule: { interval: monthly }
     target-branch: dev
+    groups:
+      actions: { patterns: ["*"] }
+  # Image de base du Dockerfile.
+  - package-ecosystem: docker
+    directory: /
+    schedule: { interval: monthly }
+    target-branch: dev
+    groups:
+      images: { patterns: ["*"] }
