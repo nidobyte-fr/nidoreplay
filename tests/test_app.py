@@ -1,6 +1,10 @@
 import ast
 import json
+import os
 import re
+import socket
+import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -222,3 +226,29 @@ def test_file_dans_l_ordre_des_telechargements(user):
         main.store.add_episode(france.item(ep(n, begin_date=1_798_000_000)), "attente", series="Ordre")
     assert [e["episode"] for e in user.get("/api/state").json()["episodes"] if e["series"] == "Ordre"] == [6, 7, 8]
     main.store.run("DELETE FROM episodes WHERE series='Ordre'")
+
+
+def test_icone_de_notification(user):
+    """Android n'en garde que la transparence : une image sans canal alpha y devient un carré."""
+    assert 'badge: "icon-badge.png"' in user.get("/sw.js").text
+    image = user.get("/icon-badge.png").content
+    assert image.startswith(b"\x89PNG") and image[25] == 6  # type 6 : couleurs et transparence
+
+
+def test_arret_propre(tmp_path):
+    """SIGTERM termine avec le code 0, comme le superviseur de Home Assistant l'attend."""
+    if sys.platform == "win32":
+        pytest.skip("signal absent de Windows")
+    env = os.environ | {"NIDOREPLAY_DATA": str(tmp_path), "NIDOREPLAY_ROOTS": str(tmp_path), "NIDOREPLAY_NO_WORKER": "1"}
+    server = subprocess.Popen([sys.executable, "-m", "app"], env=env, cwd=Path(__file__).parent.parent)
+    try:
+        for _ in range(100):
+            try:
+                socket.create_connection(("127.0.0.1", 8099), 1).close()
+                break
+            except OSError:
+                time.sleep(0.1)
+        server.terminate()
+        assert server.wait(15) == 0
+    finally:
+        server.kill()
