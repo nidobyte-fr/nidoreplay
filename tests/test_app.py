@@ -202,3 +202,23 @@ def test_tout_est_traduit():
     messages = set(_server_messages())
     assert len(messages) > 40
     assert not [m for m in messages if m not in english and not any(re.search(p, m) for p in patterns)]
+
+
+def test_journal_et_serveurs(user):
+    assert user.get("/api/journal").json()["items"][-1]["kind"] == "started"
+    assert user.get("/api/journal?group=inconnu").status_code == 422
+    assert user.get("/api/servers").json() == {}
+    for url in ("ftp://x", "http://a@b", "http://x/?a=1", ""):
+        assert user.put("/api/servers/plex", json={"url": url, "token": "x"}).status_code == 422
+    assert user.put("/api/servers/kodi", json={"url": "http://x", "token": "x"}).status_code == 422
+    assert user.post("/api/servers/plex/scan").status_code == 400
+
+
+def test_file_dans_l_ordre_des_telechargements(user):
+    from app import main
+    from tests.conftest import ep
+    france = main.catalog.sources["francetv"]
+    for n in (8, 7, 6):
+        main.store.add_episode(france.item(ep(n, begin_date=1_798_000_000)), "attente", series="Ordre")
+    assert [e["episode"] for e in user.get("/api/state").json()["episodes"] if e["series"] == "Ordre"] == [6, 7, 8]
+    main.store.run("DELETE FROM episodes WHERE series='Ordre'")

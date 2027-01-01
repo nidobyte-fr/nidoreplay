@@ -27,6 +27,7 @@ from .airing import REMINDERS, same
 from .catalog import CHANNELS, Catalog, CatalogError, channel_support, is_extract, norm
 from .engine import OWNED, Engine, next_due, safe, subtitles, to_vtt
 from .notify import Notifier
+from .servers import Servers
 from .store import Store
 
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "info").upper(), format="%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%S")
@@ -47,12 +48,13 @@ store: Store
 engine: Engine
 catalog: Catalog
 notifier: Notifier
+servers: Servers
 _failures: list[float] = []
 
 
 @asynccontextmanager
 async def lifespan(_app):
-    global store, engine, catalog, notifier
+    global store, engine, catalog, notifier, servers
     DATA.mkdir(parents=True, exist_ok=True)
     store = Store(str(DATA / "nidoreplay.db"))
     if not store.get("cookie_key"):
@@ -61,19 +63,28 @@ async def lifespan(_app):
     engine = Engine(store, catalog, DATA, ROOTS)
     catalog.sources["arte"].playlist = engine.playlist
     notifier = Notifier(store, DEV)
-    engine.on_done, engine.on_new, engine.on_plan, engine.on_air = notifier.episode, notifier.new, notifier.plan, notifier.air
+    servers = Servers(store)
+    servers.expects = engine.expects
+
+    def finished(ep_id):
+        notifier.episode(ep_id)
+        servers.done(store.episode(ep_id))
+    engine.on_done, engine.on_new, engine.on_plan, engine.on_air = finished, notifier.new, notifier.plan, notifier.air
     engine.reminder = lambda: notifier.config()["reminder"]
     notifier.expects = engine.expects
     notifier.upcoming = engine.airings.upcoming
     if os.environ.get("NIDOREPLAY_NO_WORKER") != "1":
         engine.start()
         notifier.start()
+        servers.start()
     if not ADDON and not PASSWORD:
         logging.warning("NIDOREPLAY_PASSWORD n'est pas défini : l'accès est refusé.")
+    store.note("started", version=VERSION)
     logging.info("NidoReplay %s démarré, yt-dlp %s", VERSION, engine.version() or "introuvable")
     yield
     engine.stop()
     notifier.stop()
+    servers.stop()
 
 
 app = FastAPI(title="NidoReplay", version=VERSION, lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -252,15 +263,17 @@ def state():
     for s in subs:
         due = next_due(s["times"] or settings["times"], s["days"], now) if s["enabled"] else None
         air = engine.airings.of(s)[:1]
-        s |= {"counts": counts.get(s["id"], {}), "next": due.timestamp() if due and s["kind"] != "tv" else None, "air": air[0] if air else None}
-    episodes = store.rows("""SELECT id, sub_id, data, folder, series, season, episode, day, status, urgent, message, file, size, next_try, updated FROM episodes
+        s |= {"counts": counts.get(s["id"], {}), "next": due.timestamp() if due and s["kind"] != "tv" else None, "air": air[0] if air else None,
+              "start": engine.next_start(s["id"])}
+    episodes = store.rows("""SELECT id, sub_id, data, folder, series, season, episode, day, status, urgent, message, file, size, next_try, created, updated, done, gone FROM episodes
                              WHERE status NOT IN ('ignore', 'supprime') ORDER BY CASE status WHEN 'encours' THEN 0 WHEN 'attente' THEN 1 ELSE 2 END,
-                             CASE status WHEN 'attente' THEN -urgent ELSE -updated END, day LIMIT 200""")
+                             CASE status WHEN 'attente' THEN -urgent ELSE -updated END, day IS NULL, day, episode, id LIMIT 200""")
     for e in episodes:
         place = engine.whereabouts(e) if e["status"] == "fait" else ""
         item = json.loads(e.pop("data"))
         e |= {"title": item["title"], "program": item["program"], "image": item["image"], "duration": item["duration"],
-              "gone": place == "gone", "away": place == "away"}
+              "lost": place == "gone", "away": place == "away",
+              "start": engine.starts(e) if e["status"] == "attente" else None}
         if e["status"] == "fait" and not place:
             e["key"] = engine.key(e["file"])
     return {"version": VERSION, "subs": subs, "episodes": episodes, "current": engine.current, "checking": engine.checking, "settings": settings,
@@ -357,10 +370,11 @@ def add_sub(body: Sub):
         raise HTTPException(409, "Vous suivez déjà ce programme")
     sub_id = store.save_sub(data)
     try:
-        added = engine.check(sub_id)
+        store.note("sub", data["name"], action="add")
+        added = engine.check(sub_id, manual=True)
     except CatalogError as err:  # l'abonnement reste : nouvel essai planifié
         return {"id": sub_id, "added": 0, "error": str(err)}
-    return {"id": sub_id, "added": added}
+    return {"id": sub_id, "added": added, "start": engine.next_start(sub_id)}
 
 
 @app.put("/api/subs/{sub_id}")
@@ -369,20 +383,22 @@ def edit_sub(sub_id: int, body: Sub):
     data = _sub(body)
     store.save_sub(data, sub_id)
     store.run("UPDATE episodes SET folder=?, series=? WHERE sub_id=? AND status IN ('attente','ignore','erreur')", data["folder"], data["name"], sub_id)
+    store.note("sub", data["name"], action="edit")
     return {"id": sub_id}
 
 
 @app.post("/api/subs/{sub_id}/enabled")
 def enable_sub(sub_id: int, body: Enabled):
-    _known(sub_id)
+    sub = _known(sub_id)
     store.sub_set(sub_id, enabled=int(body.enabled))
+    store.note("sub", sub["name"], action="resume" if body.enabled else "pause")
     return {"ok": True}
 
 
 @app.post("/api/subs/{sub_id}/check")
 def check_sub(sub_id: int):
     _known(sub_id)
-    return {"added": engine.check(sub_id)}
+    return {"added": engine.check(sub_id, manual=True), "start": engine.next_start(sub_id)}
 
 
 @app.get("/api/media")
@@ -405,25 +421,29 @@ def delete_media(sub_id: int, body: MediaPath):
 @app.post("/api/subs/{sub_id}/catchup")
 def catch_up(sub_id: int, body: CatchUp):
     _known(sub_id)
-    return {"added": engine.catch_up(sub_id, body.count)}
+    return {"added": engine.catch_up(sub_id, body.count), "start": engine.next_start(sub_id)}
 
 
 @app.get("/api/subs/{sub_id}/episodes")
 def sub_episodes(sub_id: int):
     _known(sub_id)
-    rows = store.rows("SELECT id, data, season, episode, day, status, message FROM episodes WHERE sub_id=? "
+    rows = store.rows("SELECT id, data, season, episode, day, status, message, urgent, next_try, created, done, gone FROM episodes WHERE sub_id=? "
                       "ORDER BY day DESC, season DESC, episode DESC, id DESC LIMIT 500", sub_id)
-    return {"items": [r | {"title": json.loads(r.pop("data"))["title"]} for r in rows]}
+    for r in rows:
+        item = json.loads(r.pop("data"))
+        r |= {"title": item["title"], "duration": item["duration"], "lost": bool(r["gone"]), "start": engine.starts(r) if r["status"] == "attente" else None}
+    return {"items": rows}
 
 
 @app.delete("/api/subs/{sub_id}")
 def delete_sub(sub_id: int):
-    _known(sub_id)
+    sub = _known(sub_id)
     for r in store.rows("SELECT id FROM episodes WHERE sub_id=? AND status IN ('attente','encours')", sub_id):
-        engine.cancel(r["id"])
+        engine.cancel(r["id"], quiet=True)
     # Les épisodes seulement vus passer sont oubliés ; les fichiers téléchargés restent.
     store.run("DELETE FROM episodes WHERE sub_id=? AND status IN ('ignore','annule')", sub_id)
     store.run("DELETE FROM subs WHERE id=?", sub_id)
+    store.note("sub", sub["name"], action="remove")
     return {"ok": True}
 
 
@@ -536,13 +556,58 @@ def save_settings(body: Settings):
     data = body.model_dump()
     if data["folder"]:
         folder = engine.folder(data["folder"])
-        if not folder.is_dir():
+        if not folder.is_dir() and not engine.vanished(folder):
             raise HTTPException(400, "Dossier introuvable")
         data["folder"] = str(folder)
     data["times"] = sorted(set(data["times"]))
     store.set("settings", data)
+    store.note("settings")
     engine.wake.set()
     return {"ok": True}
+
+
+# --- Serveurs multimédias -----------------------------------------------------------
+class Server(BaseModel):
+    url: str = Field(max_length=300, pattern=r"^\s*https?://[^\s/?#@]+(/[^\s?#]*)?\s*$")
+    token: str = Field("", max_length=300, pattern=r"^[\w.-]*$")
+    library: str = Field("", max_length=100)
+
+
+ServerKind = Literal["plex", "emby", "jellyfin"]
+
+
+@app.get("/api/servers")
+def media_servers():
+    return servers.public()
+
+
+@app.put("/api/servers/{kind}")
+def connect_server(kind: ServerKind, body: Server):
+    servers.connect(kind, body.url, body.token, body.library)
+    return servers.public()[kind]
+
+
+@app.delete("/api/servers/{kind}")
+def remove_server(kind: ServerKind):
+    servers.remove(kind)
+    return {"ok": True}
+
+
+@app.post("/api/servers/{kind}/scan")
+def scan_server(kind: ServerKind):
+    servers.scan(kind)
+    return {"ok": True}
+
+
+# --- Journal ------------------------------------------------------------------------
+GROUPS = {"all": (), "problems": (), "downloads": ("begin", "done", "failed", "skipped", "cancelled", "catchup", "folder"),
+          "files": ("deleted", "removed", "gone", "moved", "clean", "folder"), "subs": ("check", "sub", "catchup"), "sent": ("sent", "scan")}
+
+
+@app.get("/api/journal")
+def journal(group: Literal["all", "problems", "downloads", "files", "subs", "sent"] = "all", before: int = 0):
+    rows = store.journal(GROUPS[group], group == "problems", before, 101)
+    return {"items": rows[:100], "more": len(rows) > 100}
 
 
 # --- Notifications ------------------------------------------------------------------
@@ -612,4 +677,6 @@ def tool():
 
 @app.post("/api/tool/update")
 def update_tool():
-    return {"version": engine.update_tool()}
+    version = engine.update_tool()
+    store.note("tool", version=version)
+    return {"version": version}

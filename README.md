@@ -11,6 +11,8 @@ téléchargement automatique des nouveaux épisodes, rangés pour Plex, Emby ou 
 - **Alertes** au choix pour chaque programme : épisode programmé à la télé, rappel, nouveau replay, téléchargement
 - **Notifications** : téléphone ou ordinateur (push), Home Assistant et MQTT
 - **Rangement** : dossier au choix, noms de fichiers reconnus par les serveurs multimédias
+- **Plex, Emby et Jellyfin** : leur bibliothèque est mise à jour après chaque téléchargement
+- **Journal** : tout ce que l'app a fait, et quand
 
 Les replays protégés par DRM (TF1+, M6+ et une partie des films) ne sont pas
 téléchargeables : NidoReplay ne contourne aucune protection. Usage strictement personnel.
