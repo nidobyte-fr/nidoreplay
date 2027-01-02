@@ -63,6 +63,22 @@ jobs:
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8102/api/state)" = 401
           docker exec nidoreplay sh -c "python3 -m yt_dlp --version && ffmpeg -version | head -1"
           sudo test -s data/nidoreplay.db
+      - name: Mise à jour de yt-dlp dans l'image
+        run: |
+          docker exec -i nidoreplay python3 - <<'PY'
+          import sys
+          from pathlib import Path
+          sys.path.insert(0, "")
+          from app.engine import Engine
+          engine = Engine(None, None, Path("/tmp/essai"), [])
+          old = engine.library / "yt_dlp"
+          old.mkdir(parents=True)
+          (old / "version.py").write_text("__version__ = '2020.01.01'\n")
+          assert engine.version() == "2020.01.01"
+          new = engine.update_tool()
+          assert new > "2020.01.01" and engine.works(), new
+          print("yt-dlp", new)
+          PY
       - name: Dans Home Assistant, ingress et accès direct
         run: |
           docker network create --subnet 172.30.32.0/23 hassio
