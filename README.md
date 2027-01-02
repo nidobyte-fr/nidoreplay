@@ -23,7 +23,7 @@ Chez soi, de quatre façons :
 
 | | |
 |---|---|
-| **Application Windows** | `NidoReplay-Setup.exe`, pour Windows 10 et 11 en 64 bits : une fenêtre, sans serveur ni mot de passe |
+| **Application Windows** | `NidoReplay-Setup`, dans les [versions publiées](https://github.com/nidobyte-fr/nidoreplay/releases), pour Windows 10 et 11 en 64 bits : une fenêtre, sans serveur ni mot de passe |
 | **Add-on Home Assistant** | dépôt [hassio-addons](https://github.com/nidobyte-fr/hassio-addons) |
 | **Docker** | `docker compose up -d`, image `ghcr.io/nidobyte-fr/nidoreplay` (`amd64`, `aarch64`) |
 | **Votre serveur** | `python start.py`, avec Python 3.11 ou plus récent et FFmpeg |

@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """Fabrique l'installateur Windows, sous Linux : python windows/construire.py dist
 
-Il faut Python 3.13, le module zstandard, Pillow, mingw-w64 et NSIS. Rien n'est à installer sous Windows :
-Python, FFmpeg et les dépendances sont dans l'installateur. Les versions sont fixées dans python.txt
+Il faut Python 3.13, les modules de construire.txt et NSIS, plus mingw-w64 pour refaire le lanceur. Rien n'est à installer sous Windows :
+Python, FFmpeg et les dépendances sont dans l'installateur. Les versions sont fixées dans python.sha256
 (paquets conda-forge, avec leur empreinte) et dans les deux requirements.txt.
 
 NidoReplay.exe, le lanceur, est repris tel quel du dépôt. « construire.py --lanceur » le refait si son code change.
 """
 from __future__ import annotations
 
+import compileall
 import hashlib
 import io
 import re
@@ -19,6 +20,7 @@ import tarfile
 import urllib.request
 import zipfile
 from pathlib import Path
+from py_compile import PycInvalidationMode
 
 import zstandard
 from PIL import Image
@@ -44,7 +46,7 @@ def sha(data) -> str:
 def python(out: Path, cache: Path):
     """Python pour Windows et ses bibliothèques, à côté de l'exécutable."""
     (out / "DLLs").mkdir(parents=True)
-    for line in (HERE / "python.txt").read_text().splitlines():
+    for line in (HERE / "python.sha256").read_text().splitlines():
         wanted, name = line.split()
         file = cache / name
         if not file.is_file():
@@ -82,7 +84,7 @@ def packages(out: Path, cache: Path):
     run(sys.executable, "-m", "pip", "wheel", "-q", "--no-deps", "-w", wheels, "proxy_tools==0.1.0")
     aim = ["--platform", "win_amd64", "--python-version", "3.13", "--only-binary", ":all:"]
     # Marqueurs « sys_platform == win32 » : pip les lit pour ce système-ci, d'où les deux derniers noms.
-    run(sys.executable, "-m", "pip", "install", "-q", *aim, "--find-links", wheels, "--target", site, "-r", ROOT / "requirements.txt",
+    run(sys.executable, "-m", "pip", "install", "-q", "--no-compile", *aim, "--find-links", wheels, "--target", site, "-r", ROOT / "requirements.txt",
         "-r", HERE / "requirements.txt", "pythonnet==3.2.1", "colorama==0.4.6")
     for extra in ("bin", "Xlib", "webview/lib/pywebview-android.jar"):
         path = site / extra
@@ -116,6 +118,8 @@ def launcher():
 def main():
     if "--lanceur" in sys.argv:
         return launcher()
+    if sys.version_info[:2] != (3, 13):
+        sys.exit("Il faut Python 3.13, comme celui de l'installateur")
     dist = Path(sys.argv[1] if len(sys.argv) > 1 else "dist").resolve()
     version = re.search(r'^VERSION = "(.*)"', (ROOT / "app/__init__.py").read_text(encoding="utf-8"), re.M)[1]
     numbers = ".".join([*re.findall(r"\d+", version), "0", "0", "0"][:4])
@@ -127,6 +131,9 @@ def main():
     python(out, cache)
     packages(out, cache)
     program(out)
+    # Python précompilé : l'app démarre plus vite, et rien ne s'écrit dans son dossier.
+    for folder in ("Lib", "code"):
+        compileall.compile_dir(out / folder, quiet=2, stripdir=str(out), workers=0, invalidation_mode=PycInvalidationMode.UNCHECKED_HASH)
     setup = dist / f"NidoReplay-Setup-{version}.exe"
     run("makensis", "-V2", "-INPUTCHARSET", "UTF8", f"-DVERSION={version}", f"-DNUMBERS={numbers}", f"-DSOURCE={out}", f"-DICON={HERE / 'nidoreplay.ico'}", f"-DOUTPUT={setup}", HERE / "installateur.nsi")
     print(f"{setup} : {setup.stat().st_size / 1e6:.0f} Mo, sha256 {sha(setup.read_bytes())}")

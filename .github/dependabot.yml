@@ -4,7 +4,7 @@
 version: 2
 updates:
   - package-ecosystem: pip
-    directory: /
+    directories: [/, /windows]
     schedule: { interval: monthly }
     target-branch: dev
     groups:
