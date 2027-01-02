@@ -34,6 +34,25 @@ services, la commande est `python start.py`, à lancer dans n'importe quel dossi
 propre serveur ASGI, le module est `app.main:app`, avec **un seul** processus ; `python start.py --prepare`
 installe sans démarrer et affiche la commande complète.
 
+### Application Windows
+
+Pour se servir de NidoReplay sur un seul ordinateur, sans rien héberger. Lancez `NidoReplay-Setup.exe`, sous
+Windows 10 ou 11 en 64 bits : Python et FFmpeg sont inclus, les droits d'administrateur ne sont pas demandés.
+L'installateur n'est pas signé : si Windows affiche un avertissement, choisissez **Informations
+complémentaires**, puis **Exécuter quand même**.
+
+- NidoReplay s'ouvre dans sa propre fenêtre, sans mot de passe. Il n'est pas joignable par le réseau.
+- Les vidéos vont dans `Vidéos\NidoReplay`. Choisissez un autre dossier, ou un partage réseau, dans les réglages.
+- La croix range la fenêtre près de l'horloge, et les téléchargements prévus continuent. Un clic droit sur
+  l'icône permet de **Quitter**.
+- **Démarrer avec Windows** se choisit à l'installation, puis dans les réglages ou par un clic droit sur l'icône.
+- Rien n'est vérifié quand l'ordinateur est éteint ou en veille : la vérification manquée se fait au retour.
+- Les notifications sont celles de Windows. Home Assistant et MQTT ne sont pas proposés.
+
+Cette forme s'ajoute aux trois installations communes aux apps Nidobyte, et vise un seul système : c'est un
+écart voulu, pour les personnes qui n'hébergent rien. Le code de l'app est le même ; ce qui est propre à Windows est
+dans le dossier `windows`, où `construire.py` fabrique l'installateur.
+
 ### Accès depuis Internet
 
 Passez par un proxy HTTPS, jamais par le port directement. Les liens de la page sont relatifs : un
@@ -42,6 +61,7 @@ sous-dossier convient aussi. Dix mots de passe faux en cinq minutes bloquent la 
 ## Mettre à jour
 
 - **Add-on** : depuis la boutique.
+- **Application Windows** : lancez le nouvel installateur par-dessus. Abonnements et réglages sont gardés.
 - **Docker** : récupérez le nouveau `docker-compose.yml`, puis `docker compose up -d`.
 - **Serveur** : remplacez les fichiers par ceux de la nouvelle version, en gardant `.env` et `data`, puis
   relancez `python start.py`. Les dépendances sont mises à jour si besoin.
@@ -49,7 +69,7 @@ sous-dossier convient aussi. Dix mots de passe faux en cinq minutes bloquent la 
 ## Sauvegarder
 
 Abonnements, historique et réglages tiennent dans un seul dossier : `/data` dans l'add-on, inclus dans les
-sauvegardes de Home Assistant, `data` en Docker et sur un serveur (`NIDOREPLAY_DATA` pour en changer).
+sauvegardes de Home Assistant, `data` en Docker et sur un serveur (`NIDOREPLAY_DATA` pour en changer), `%LOCALAPPDATA%\NidoReplay` sous Windows.
 Arrêtez l'app avant de le copier. Il passe d'une installation à l'autre ; les dossiers de destination sont
 alors à choisir à nouveau si leurs chemins changent. Vos vidéos sont dans vos propres dossiers.
 

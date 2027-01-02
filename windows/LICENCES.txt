@@ -1,0 +1,12 @@
+NidoReplay est sous licence MIT (NidoReplay.txt). Il est livré avec ces programmes, chacun sous sa propre licence :
+
+Python, licence PSF : https://www.python.org
+FFmpeg, licence GPL version 3, programme à part dans le dossier ffmpeg, non modifié : https://ffmpeg.org
+  Sources : https://ffmpeg.org/download.html, constructions : https://github.com/imageio/imageio-binaries
+yt-dlp, Unlicense : https://github.com/yt-dlp/yt-dlp
+pywebview, BSD-3-Clause : https://github.com/r0x0r/pywebview
+Python.NET, MIT : https://github.com/pythonnet/pythonnet
+pystray, LGPL version 3, non modifié : https://github.com/moses-palmer/pystray
+Microsoft Edge WebView2 SDK : https://developer.microsoft.com/microsoft-edge/webview2/
+
+Les licences des bibliothèques Python sont dans Lib\site-packages, dossiers « .dist-info ».

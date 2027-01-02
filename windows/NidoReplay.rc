@@ -1,0 +1,22 @@
+#include <windows.h>
+1 ICON "nidoreplay.ico"
+1 RT_MANIFEST "NidoReplay.manifest"
+1 VERSIONINFO
+FILEVERSION 1,0,0,0
+PRODUCTVERSION 1,0,0,0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+{
+  BLOCK "StringFileInfo" {
+    BLOCK "040c04b0" {
+      VALUE "CompanyName", "Nidobyte"
+      VALUE "FileDescription", "NidoReplay"
+      VALUE "FileVersion", "1.0"
+      VALUE "ProductName", "NidoReplay"
+      VALUE "ProductVersion", "1.0"
+      VALUE "LegalCopyright", "Nidobyte, licence MIT"
+      VALUE "OriginalFilename", "NidoReplay.exe"
+    }
+  }
+  BLOCK "VarFileInfo" { VALUE "Translation", 0x040c, 1200 }
+}

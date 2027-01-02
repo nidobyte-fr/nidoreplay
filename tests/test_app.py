@@ -252,3 +252,42 @@ def test_arret_propre(tmp_path):
         assert server.wait(15) == 0
     finally:
         server.kill()
+
+
+def test_application_windows(user, monkeypatch, tmp_path):
+    assert user.get("/api/state").json()["desktop"] is False
+    assert user.post("/api/desktop/folder", json={}).status_code == 404
+
+    class Window:
+        said, opened, chosen, alone = [], [], "", False
+
+        def starts_alone(self):
+            return self.alone
+
+        def start_alone(self, on):
+            self.alone = on
+
+        def choose_folder(self, start):
+            return self.chosen
+
+        def open_video(self, path):
+            self.opened.append(path)
+
+        def notify(self, title, text):
+            self.said.append(title)
+
+    window = Window()
+    monkeypatch.setattr(main, "DESKTOP", window)
+    monkeypatch.setattr(main.notifier, "desktop", window.notify)
+    assert user.get("/api/state").json()["desktop"] is True
+    assert user.post("/api/desktop/folder", json={}).json() == {"path": ""}
+    window.chosen = str(tmp_path)  # hors des emplacements connus : le choix de la personne l'autorise
+    assert user.post("/api/desktop/folder", json={}).json() == {"path": str(tmp_path.resolve())}
+    assert main.store.get("places") == [tmp_path.anchor]
+    assert user.put("/api/notifications", json={"mqtt": [], "desktop": ["done"]}).status_code == 200
+    assert user.post("/api/notifications/test").json() == {"sent": 1, "failed": 0}
+    assert window.said == ["NidoReplay"]
+    assert user.get("/api/desktop/start").json() == {"enabled": False}
+    assert user.put("/api/desktop/start", json={"enabled": True}).json() == {"enabled": True}
+    monkeypatch.setattr(main, "DESKTOP", None)
+    assert user.get("/api/desktop/start").status_code == 404

@@ -43,6 +43,8 @@ ADDON = bool(os.environ.get("SUPERVISOR_TOKEN"))
 # L'image est la même sur dev et main : la configuration de dev annonce la branche.
 DEV = os.environ.get("NIDOBYTE_BRANCH") == "dev"
 PASSWORD = os.environ.get("NIDOREPLAY_PASSWORD", "")
+# Fenêtre de l'application Windows, qui fournit choose_folder, open_video, notify, starts_alone et start_alone. None partout ailleurs.
+DESKTOP = None
 
 store: Store
 engine: Engine
@@ -60,9 +62,11 @@ async def lifespan(_app):
     if not store.get("cookie_key"):
         store.set("cookie_key", secrets.token_hex(32))
     catalog = Catalog()
-    engine = Engine(store, catalog, DATA, ROOTS)
+    engine = Engine(store, catalog, DATA, [*ROOTS, *(store.get("places", []) if DESKTOP else [])])
     catalog.sources["arte"].playlist = engine.playlist
     notifier = Notifier(store, DEV)
+    if DESKTOP:
+        notifier.desktop = DESKTOP.notify
     servers = Servers(store)
     servers.expects = engine.expects
 
@@ -248,6 +252,10 @@ class NewFolder(BaseModel):
     name: str = Field(min_length=1, max_length=100)
 
 
+class Start(BaseModel):
+    start: str = Field("", max_length=500)
+
+
 class Enabled(BaseModel):
     enabled: bool
 
@@ -277,7 +285,7 @@ def state():
         if e["status"] == "fait" and not place:
             e["key"] = engine.key(e["file"])
     return {"version": VERSION, "subs": subs, "episodes": episodes, "current": engine.current, "checking": engine.checking, "settings": settings,
-            "channels": CHANNELS, "addon": ADDON, "dev": DEV, "ready": bool(settings["folder"])}
+            "channels": CHANNELS, "addon": ADDON, "desktop": bool(DESKTOP), "dev": DEV, "ready": bool(settings["folder"])}
 
 
 # --- Catalogue ------------------------------------------------------------------
@@ -551,6 +559,54 @@ def new_folder(body: NewFolder):
     return {"path": str(p)}
 
 
+# --- Application Windows --------------------------------------------------------------
+@app.post("/api/desktop/folder")
+def desktop_folder(body: Start):
+    """Dossier choisi dans la fenêtre du système ; vide si la personne a renoncé."""
+    if not DESKTOP:
+        raise HTTPException(404, "Page introuvable")
+    chosen = DESKTOP.choose_folder(body.start)
+    if not chosen:
+        return {"path": ""}
+    # Le choix vaut autorisation pour tout le disque ou le partage réseau, gardée au prochain démarrage.
+    place = Path(chosen).anchor
+    if Path(place) not in engine.roots:
+        engine.roots.append(Path(place))
+        store.set("places", [*store.get("places", []), place])
+    return {"path": str(engine.folder(chosen))}
+
+
+@app.get("/api/desktop/start")
+def desktop_start():
+    if not DESKTOP:
+        raise HTTPException(404, "Page introuvable")
+    return {"enabled": DESKTOP.starts_alone()}
+
+
+@app.put("/api/desktop/start")
+def desktop_start_set(body: Enabled):
+    """Démarrage de l'application avec Windows."""
+    if not DESKTOP:
+        raise HTTPException(404, "Page introuvable")
+    try:
+        DESKTOP.start_alone(body.enabled)
+    except OSError as err:
+        raise HTTPException(400, "Windows a refusé ce réglage") from err
+    return {"enabled": DESKTOP.starts_alone()}
+
+
+@app.post("/api/desktop/video/{key}")
+def desktop_video(key: str):
+    """Ouvre la vidéo dans le lecteur habituel."""
+    if not DESKTOP:
+        raise HTTPException(404, "Page introuvable")
+    try:
+        DESKTOP.open_video(engine.video(key))
+    except OSError as err:
+        raise HTTPException(400, "Aucun lecteur vidéo n'a pu être ouvert") from err
+    return {"ok": True}
+
+
 @app.put("/api/settings")
 def save_settings(body: Settings):
     data = body.model_dump()
@@ -617,6 +673,7 @@ Kind = Literal["plan", "air", "new", "done"]
 class Notifications(BaseModel):
     ha: dict[Annotated[str, StringConstraints(pattern=r"^[a-z0-9_]{1,100}$")], list[Kind]] = Field({}, max_length=50)
     mqtt: list[Kind]
+    desktop: list[Kind] = []
     reminder: Literal[REMINDERS] = "15"
     lang: Literal["fr", "en"] = "fr"
 
@@ -642,13 +699,13 @@ def notifications():
         except (httpx.HTTPError, ValueError) as err:
             logging.warning("Services notify : %s", type(err).__name__)
             error = "Home Assistant ne répond pas"
-    return {"ha": config["ha"], "services": services, "error": error, "reminder": config["reminder"], "mqtt": config["mqtt"], "broker": notifier.connected() or bool(notifier.broker()),
+    return {"ha": config["ha"], "services": services, "error": error, "reminder": config["reminder"], "mqtt": config["mqtt"], "desktop": config["desktop"], "broker": notifier.connected() or bool(notifier.broker()),
             "connected": notifier.connected(), "devices": [{"endpoint": d["endpoint"], "kinds": d["kinds"]} for d in notifier.devices()], "key": notifier.push_key()}
 
 
 @app.put("/api/notifications")
 def save_notifications(body: Notifications):
-    notifier.save({s: kinds for s, kinds in body.ha.items() if kinds}, body.mqtt, body.lang, body.reminder)
+    notifier.save({s: kinds for s, kinds in body.ha.items() if kinds}, body.mqtt, body.lang, body.reminder, body.desktop)
     return {"ok": True}
 
 

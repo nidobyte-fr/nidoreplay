@@ -8,3 +8,6 @@ __pycache__/
 .env
 data/
 media/
+
+# Installateur Windows fabriqué ici
+dist/
