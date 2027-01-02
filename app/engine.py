@@ -756,7 +756,7 @@ class Engine:
             self.note("begin", row, manual=bool(row["urgent"]))
             began = time.time()
             self.current = {"id": row["id"], "percent": None, "speed": None}
-            self.process = subprocess.Popen([*args, "--", url], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
+            self.process = subprocess.Popen([*args, "--", url], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
                                             env=self.env(), stdin=subprocess.DEVNULL)
         tail = deque(maxlen=30)
         try:
@@ -809,7 +809,7 @@ class Engine:
         media = max(files, key=lambda f: f.stat().st_size)
         info = {}
         try:
-            info = json.loads((work / "video.info.json").read_text())
+            info = json.loads((work / "video.info.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             pass
         season, episode = row["season"] or info.get("season_number"), row["episode"] or info.get("episode_number")

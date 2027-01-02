@@ -104,6 +104,7 @@ class Notifier:
         self.upcoming = lambda: []  # prochains passages à la télé
         self.expects = lambda series: False  # d'autres téléchargements de cette série vont-ils suivre ?
         self.announced = None
+        self.desktop = None  # notification de l'application Windows : (titre, texte)
 
     # Réglages
     def config(self):
@@ -111,10 +112,10 @@ class Notifier:
         kept = self.store.get("notify") or {}
         # La 0.4.0 gardait un nombre de minutes, de 0 à 180.
         minutes = min((5, 15, 30, 60, 180), key=lambda m: abs(m - kept.get("minutes", 15)))
-        return {"ha": {}, "mqtt": list(KINDS) if os.environ.get("MQTT_HOST") else [], "lang": "fr", "reminder": str(minutes)} | kept
+        return {"ha": {}, "mqtt": list(KINDS) if os.environ.get("MQTT_HOST") else [], "desktop": [], "lang": "fr", "reminder": str(minutes)} | kept
 
-    def save(self, ha, use_mqtt, lang, reminder="15"):
-        self.store.set("notify", {"ha": ha, "mqtt": use_mqtt, "lang": lang, "reminder": reminder})
+    def save(self, ha, use_mqtt, lang, reminder="15", desktop=()):
+        self.store.set("notify", {"ha": ha, "mqtt": use_mqtt, "desktop": list(desktop), "lang": lang, "reminder": reminder})
         self.jobs.put(None)  # le fil d'envoi connecte ou déconnecte MQTT
 
     def start(self):
@@ -210,6 +211,9 @@ class Notifier:
         config, sent, failed = self.config(), 0, 0
         title, text = words(config["lang"])
         said = [title, text]
+        if self.desktop and kind in config["desktop"]:
+            ok = self._show(title, text)
+            sent, failed = sent + ok, failed + (not ok)
         for service in [s for s, kinds in config["ha"].items() if kind in kinds]:
             try:
                 self.send_ha(service, title, text, tag, image)
@@ -229,6 +233,9 @@ class Notifier:
     def test(self):
         """Message d'essai sur tous les canaux choisis : (envoyés, en échec)."""
         config, sent, failed = self.config(), 0, 0
+        if self.desktop and config["desktop"]:
+            ok = self._show("NidoReplay", TEXTS[config["lang"]]["test"])
+            sent, failed = sent + ok, failed + (not ok)
         for service in config["ha"]:
             try:
                 self.send_ha(service, "NidoReplay", TEXTS[config["lang"]]["test"], "nidoreplay-test")
@@ -242,6 +249,14 @@ class Notifier:
             else:
                 failed += 1
         return sent, failed
+
+    def _show(self, title, text) -> bool:
+        try:
+            self.desktop(title, text)
+            return True
+        except Exception as err:  # l'erreur dépend du système
+            log.warning("Notification Windows : %s", err)
+            return False
 
     # Home Assistant
     @staticmethod
