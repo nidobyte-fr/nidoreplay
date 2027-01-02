@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import hashlib
+import importlib.util
+import io
 import json
 import logging
 import os
@@ -12,9 +14,12 @@ import subprocess
 import sys
 import threading
 import time
+import zipfile
 from collections import deque
 from datetime import datetime, timedelta
 from pathlib import Path
+
+import httpx
 
 from .airing import RETRY as GUIDE_RETRY, Airings
 from .catalog import CatalogError, is_extract, norm, numbering
@@ -24,6 +29,7 @@ VIDEO = {".mp4", ".mkv", ".webm", ".mov", ".ts"}
 OWNED = VIDEO | {".avi", ".m4v", ".mpg"}
 RETRY = 1800  # délai avant de relire un catalogue en panne
 TRIES = 3
+PYPI = "https://pypi.org/pypi/yt-dlp/json"
 
 
 # --- Règles pures -------------------------------------------------------------
@@ -237,28 +243,48 @@ class Engine:
         return env
 
     def version(self):
+        """Version de yt-dlp, lue dans ses fichiers : pas de programme à lancer."""
+        spec = importlib.util.find_spec("yt_dlp")
+        for folder in (self.library / "yt_dlp", *(Path(p) for p in (spec.submodule_search_locations or [] if spec else []))):
+            try:
+                return re.search(r"^__version__ = ['\"](.+?)['\"]", (folder / "version.py").read_text(encoding="utf-8"), re.M)[1]
+            except (OSError, TypeError):
+                continue
+        return ""
+
+    def works(self) -> bool:
         try:
-            return subprocess.run([*self.command, "--version"], capture_output=True, text=True, timeout=60, env=self.env()).stdout.strip()
+            return subprocess.run([*self.command, "--version"], capture_output=True, timeout=120, env=self.env()).returncode == 0
         except (OSError, subprocess.TimeoutExpired):
-            return ""
+            return False
 
     def update_tool(self):
-        """Installe la dernière version de yt-dlp publiée sur PyPI, à côté de celle de l'image."""
+        """Installe la dernière version de yt-dlp publiée sur PyPI, à côté de celle livrée avec l'app."""
         new, old = self.data / "yt-dlp-new", self.data / "yt-dlp-old"
         with self.tool_lock:
             if self.process:
                 raise CatalogError("Attendez la fin du téléchargement en cours")
             shutil.rmtree(new, ignore_errors=True)
-            r = subprocess.run([sys.executable, "-m", "pip", "install", "--no-cache-dir", "--disable-pip-version-check", "--quiet",
-                                "--only-binary", ":all:", "--target", str(new), "yt-dlp"], capture_output=True, text=True, timeout=600)
-            if r.returncode:
-                log.warning("Mise à jour de yt-dlp : %s", r.stderr[-800:])
-                raise CatalogError("La mise à jour de yt-dlp a échoué, la version actuelle reste en place")
+            try:
+                with httpx.Client(timeout=60, follow_redirects=True) as web:
+                    found = web.get(PYPI).raise_for_status().json()
+                    if found["info"]["version"] == self.version():
+                        return self.version()
+                    wheel = next(u for u in found["urls"] if u["filename"].endswith("-none-any.whl"))
+                    data = web.get(wheel["url"]).raise_for_status().content
+                if hashlib.sha256(data).hexdigest() != wheel["digests"]["sha256"]:
+                    raise ValueError("empreinte inattendue")
+                with zipfile.ZipFile(io.BytesIO(data)) as box:
+                    box.extractall(new, [n for n in box.namelist() if n.startswith("yt_dlp") and ".data/" not in n])
+            except (httpx.HTTPError, OSError, ValueError, KeyError, StopIteration, zipfile.BadZipFile) as err:
+                log.warning("Mise à jour de yt-dlp : %s", err)
+                shutil.rmtree(new, ignore_errors=True)
+                raise CatalogError("La mise à jour de yt-dlp a échoué, la version actuelle reste en place") from err
             shutil.rmtree(old, ignore_errors=True)
             if self.library.exists():
                 self.library.rename(old)
             new.rename(self.library)
-            if not self.version():
+            if not self.works():
                 shutil.rmtree(self.library, ignore_errors=True)
                 if old.exists():
                     old.rename(self.library)
