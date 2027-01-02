@@ -210,6 +210,14 @@ class Desktop:
             raise RuntimeError("icône absente")
         self.icon.notify(text[:255], title[:63])  # limites de Windows
 
+    def starts_alone(self):
+        return auto_start()
+
+    def start_alone(self, on):
+        set_auto_start(on)
+        if self.icon:
+            self.icon.update_menu()
+
     # Fenêtre
     def show(self, *_):
         if self.window:

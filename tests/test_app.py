@@ -259,7 +259,13 @@ def test_application_windows(user, monkeypatch, tmp_path):
     assert user.post("/api/desktop/folder", json={}).status_code == 404
 
     class Window:
-        said, opened, chosen = [], [], ""
+        said, opened, chosen, alone = [], [], "", False
+
+        def starts_alone(self):
+            return self.alone
+
+        def start_alone(self, on):
+            self.alone = on
 
         def choose_folder(self, start):
             return self.chosen
@@ -281,3 +287,7 @@ def test_application_windows(user, monkeypatch, tmp_path):
     assert user.put("/api/notifications", json={"mqtt": [], "desktop": ["done"]}).status_code == 200
     assert user.post("/api/notifications/test").json() == {"sent": 1, "failed": 0}
     assert window.said == ["NidoReplay"]
+    assert user.get("/api/desktop/start").json() == {"enabled": False}
+    assert user.put("/api/desktop/start", json={"enabled": True}).json() == {"enabled": True}
+    monkeypatch.setattr(main, "DESKTOP", None)
+    assert user.get("/api/desktop/start").status_code == 404

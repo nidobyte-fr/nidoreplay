@@ -44,7 +44,8 @@ complémentaires**, puis **Exécuter quand même**.
 - NidoReplay s'ouvre dans sa propre fenêtre, sans mot de passe. Il n'est pas joignable par le réseau.
 - Les vidéos vont dans `Vidéos\NidoReplay`. Choisissez un autre dossier, ou un partage réseau, dans les réglages.
 - La croix range la fenêtre près de l'horloge, et les téléchargements prévus continuent. Un clic droit sur
-  l'icône permet de **Quitter**, ou de choisir **Démarrer avec Windows**.
+  l'icône permet de **Quitter**.
+- **Démarrer avec Windows** se choisit à l'installation, puis dans les réglages ou par un clic droit sur l'icône.
 - Rien n'est vérifié quand l'ordinateur est éteint ou en veille : la vérification manquée se fait au retour.
 - Les notifications sont celles de Windows. Home Assistant et MQTT ne sont pas proposés.
 

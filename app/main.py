@@ -43,7 +43,7 @@ ADDON = bool(os.environ.get("SUPERVISOR_TOKEN"))
 # L'image est la même sur dev et main : la configuration de dev annonce la branche.
 DEV = os.environ.get("NIDOBYTE_BRANCH") == "dev"
 PASSWORD = os.environ.get("NIDOREPLAY_PASSWORD", "")
-# Fenêtre de l'application Windows, qui fournit choose_folder, open_video et notify. None partout ailleurs.
+# Fenêtre de l'application Windows, qui fournit choose_folder, open_video, notify, starts_alone et start_alone. None partout ailleurs.
 DESKTOP = None
 
 store: Store
@@ -574,6 +574,25 @@ def desktop_folder(body: Start):
         engine.roots.append(Path(place))
         store.set("places", [*store.get("places", []), place])
     return {"path": str(engine.folder(chosen))}
+
+
+@app.get("/api/desktop/start")
+def desktop_start():
+    if not DESKTOP:
+        raise HTTPException(404, "Page introuvable")
+    return {"enabled": DESKTOP.starts_alone()}
+
+
+@app.put("/api/desktop/start")
+def desktop_start_set(body: Enabled):
+    """Démarrage de l'application avec Windows."""
+    if not DESKTOP:
+        raise HTTPException(404, "Page introuvable")
+    try:
+        DESKTOP.start_alone(body.enabled)
+    except OSError as err:
+        raise HTTPException(400, "Windows a refusé ce réglage") from err
+    return {"enabled": DESKTOP.starts_alone()}
 
 
 @app.post("/api/desktop/video/{key}")
