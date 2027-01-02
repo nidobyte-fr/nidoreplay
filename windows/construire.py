@@ -4,6 +4,8 @@
 Il faut Python 3.13, le module zstandard, Pillow, mingw-w64 et NSIS. Rien n'est à installer sous Windows :
 Python, FFmpeg et les dépendances sont dans l'installateur. Les versions sont fixées dans python.txt
 (paquets conda-forge, avec leur empreinte) et dans les deux requirements.txt.
+
+NidoReplay.exe, le lanceur, est repris tel quel du dépôt. « construire.py --lanceur » le refait si son code change.
 """
 from __future__ import annotations
 
@@ -94,20 +96,26 @@ def packages(out: Path, cache: Path):
         (out / "ffmpeg/ffmpeg.exe").write_bytes(box.read(next(n for n in box.namelist() if n.endswith(".exe"))))
 
 
-def program(out: Path, work: Path, version: str, numbers: str):
+def program(out: Path):
     shutil.copytree(ROOT / "app", out / "code/app", ignore=shutil.ignore_patterns("__pycache__"))
     (out / "code/windows").mkdir()
     shutil.copy(HERE / "lanceur.py", out / "code/windows")
     shutil.copy(ROOT / "LICENSE", out / "licences/NidoReplay.txt")
     shutil.copy(HERE / "LICENCES.txt", out / "licences/LISEZMOI.txt")
-    Image.open(ROOT / "app/web/icon-512.png").save(work / "nidoreplay.ico", sizes=[(n, n) for n in (16, 20, 24, 32, 48, 64, 128, 256)])
-    for name in ("NidoReplay.rc", "NidoReplay.manifest"):
-        shutil.copy(HERE / name, work)
-    run("x86_64-w64-mingw32-windres", f"-DNUMBERS={numbers.replace('.', ',')}", f'-DVERSION=\\"{version}\\"', "NidoReplay.rc", "-O", "coff", "-o", "r.o", cwd=work)
-    run("x86_64-w64-mingw32-gcc", "-municode", "-mwindows", "-O2", "-s", "-Wall", "-static", HERE / "NidoReplay.c", work / "r.o", "-o", out / "NidoReplay.exe")
+    shutil.copy(HERE / "NidoReplay.exe", out)
+
+
+def launcher():
+    """Refait NidoReplay.exe et son icône. Seulement si son code change : voir NidoReplay.c."""
+    Image.open(ROOT / "app/web/icon-512.png").save(HERE / "nidoreplay.ico", sizes=[(n, n) for n in (16, 20, 24, 32, 48, 64, 128, 256)])
+    run("x86_64-w64-mingw32-windres", "NidoReplay.rc", "-O", "coff", "-o", "ressources.o", cwd=HERE)
+    run("x86_64-w64-mingw32-gcc", "-municode", "-mwindows", "-O2", "-s", "-Wall", "-static", "-Wl,--no-insert-timestamp", "NidoReplay.c", "ressources.o", "-o", "NidoReplay.exe", cwd=HERE)
+    (HERE / "ressources.o").unlink()
 
 
 def main():
+    if "--lanceur" in sys.argv:
+        return launcher()
     dist = Path(sys.argv[1] if len(sys.argv) > 1 else "dist").resolve()
     version = re.search(r'^VERSION = "(.*)"', (ROOT / "app/__init__.py").read_text(encoding="utf-8"), re.M)[1]
     numbers = ".".join([*re.findall(r"\d+", version), "0", "0", "0"][:4])
@@ -118,9 +126,9 @@ def main():
     cache.mkdir(exist_ok=True)
     python(out, cache)
     packages(out, cache)
-    program(out, work, version, numbers)
+    program(out)
     setup = dist / f"NidoReplay-Setup-{version}.exe"
-    run("makensis", "-V2", "-INPUTCHARSET", "UTF8", f"-DVERSION={version}", f"-DNUMBERS={numbers}", f"-DSOURCE={out}", f"-DICON={work / 'nidoreplay.ico'}", f"-DOUTPUT={setup}", HERE / "installateur.nsi")
+    run("makensis", "-V2", "-INPUTCHARSET", "UTF8", f"-DVERSION={version}", f"-DNUMBERS={numbers}", f"-DSOURCE={out}", f"-DICON={HERE / 'nidoreplay.ico'}", f"-DOUTPUT={setup}", HERE / "installateur.nsi")
     print(f"{setup} : {setup.stat().st_size / 1e6:.0f} Mo, sha256 {sha(setup.read_bytes())}")
 
 

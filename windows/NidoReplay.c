@@ -1,6 +1,9 @@
 /* NidoReplay.exe : démarre l'application avec le Python livré à côté.
  *
- * Avec « -m module », il se comporte comme python.exe : c'est ainsi que l'app lance yt-dlp et sa mise à jour. */
+ * Avec « -m module », il se comporte comme python.exe : c'est ainsi que l'app lance yt-dlp et sa mise à jour.
+ *
+ * Le programme construit est gardé dans le dépôt et repris tel quel à chaque version : un fichier qui change
+ * redevient inconnu des antivirus. Il ne contient donc ni la version de l'app, ni celle de Python. */
 #include <windows.h>
 #include <stdlib.h>
 #include <wchar.h>
@@ -21,6 +24,21 @@ static int stop(const wchar_t *text)
     return 1;
 }
 
+/* Ajoute à « folder » le nom de la bibliothèque Python, python313.dll par exemple (python3.dll n'est qu'un relais). */
+static void find_python(wchar_t *folder)
+{
+    size_t end = wcslen(folder);
+    WIN32_FIND_DATAW found;
+    wcscat(folder, L"python3*.dll");
+    HANDLE search = FindFirstFileW(folder, &found);
+    folder[end] = 0;
+    if (search == INVALID_HANDLE_VALUE) return;
+    do {
+        if (wcslen(found.cFileName) == 13) wcscpy(folder + end, found.cFileName);
+    } while (FindNextFileW(search, &found));
+    FindClose(search);
+}
+
 int WINAPI wWinMain(HINSTANCE a, HINSTANCE b, PWSTR c, int d)
 {
     static wchar_t exe[32768], lib[32768], script[32768];
@@ -29,8 +47,9 @@ int WINAPI wWinMain(HINSTANCE a, HINSTANCE b, PWSTR c, int d)
     wcscpy(lib, exe);
     *(wcsrchr(lib, L'\\') + 1) = 0;
     wcscpy(script, lib);
-    wcscat(lib, L"python313.dll");
     wcscat(script, L"code\\windows\\lanceur.py");
+
+    find_python(lib);
 
     int tool = __argc > 1 && !wcscmp(__wargv[1], L"-m");
     /* Un autre Python installé sur la machine ne doit rien changer à celui-ci. */
