@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.6
+
+- Mise à jour de yt-dlp plus sûre : le fichier téléchargé est contrôlé, et l'ancienne version reste en place si la
+  nouvelle ne démarre pas.
+- Nouvelle installation possible : une application Windows, dans sa propre fenêtre, sans serveur ni mot de passe.
+  L'installateur est joint à cette version. Il n'est pas encore signé : Windows ou votre antivirus peut afficher un
+  avertissement.
+
 ## 0.4.5
 
 - Corrigé : sur Android, l'icône des notifications montre l'écran de NidoReplay au lieu d'un carré vide.
