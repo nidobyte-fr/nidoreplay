@@ -36,7 +36,8 @@ installe sans démarrer et affiche la commande complète.
 
 ### Application Windows
 
-Pour se servir de NidoReplay sur un seul ordinateur, sans rien héberger. Lancez `NidoReplay-Setup.exe`, sous
+Pour se servir de NidoReplay sur un seul ordinateur, sans rien héberger. Téléchargez `NidoReplay-Setup`
+dans les [versions publiées](https://github.com/nidobyte-fr/nidoreplay/releases) et lancez-le, sous
 Windows 10 ou 11 en 64 bits : Python et FFmpeg sont inclus, les droits d'administrateur ne sont pas demandés.
 L'installateur n'est pas signé : si Windows affiche un avertissement, choisissez **Informations
 complémentaires**, puis **Exécuter quand même**.

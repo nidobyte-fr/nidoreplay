@@ -1,7 +1,7 @@
 name: Tests et publication
 
 # Sur dev : tous les essais, puis, si le numéro de version est nouveau, l'image sur
-# GHCR et la version sur GitHub, en préversion. Une version publiée n'est jamais refaite.
+# GHCR et la version sur GitHub, en préversion, avec l'installateur Windows. Une version publiée n'est jamais refaite.
 # Sur main : la version correspondante devient la version stable.
 
 on:
@@ -105,13 +105,19 @@ jobs:
       contents: write # création de l'étiquette et de la version
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8 # essayé plus haut, sous Windows
+        with:
+          name: installateur-windows
+          path: dist
       - env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           awk -v v="## $VERSION" '$0 == v {on=1; next} /^## / {on=0} on' CHANGELOG.md > notes.md
+          test -s dist/NidoReplay-Setup-"$VERSION".exe
           test -s notes.md || { echo "::error::pas d'entrée $VERSION dans CHANGELOG.md"; exit 1; }
-          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "NidoReplay $VERSION" --notes-file notes.md --prerelease
+          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "NidoReplay $VERSION" --notes-file notes.md --prerelease \
+            dist/NidoReplay-Setup-"$VERSION".exe
 
   stable:
     name: Version stable

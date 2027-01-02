@@ -1,6 +1,6 @@
 name: Tests
 
-# Tests, puis les trois façons d'installer : serveur, Docker et add-on Home Assistant.
+# Tests, puis chaque façon d'installer : serveur, Docker, add-on Home Assistant et application Windows.
 
 # Sur dev et main, appelé par publish.yml.
 
@@ -101,3 +101,48 @@ jobs:
       - name: Journal des conteneurs
         if: always()
         run: for c in nidoreplay addon; do docker logs $c 2>&1 | tail -60; done
+
+  installateur:
+    name: Installateur Windows
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: sudo apt-get update -q && sudo apt-get install -qy nsis
+      - run: pip install -r windows/construire.txt
+      - run: python windows/construire.py dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: installateur-windows
+          path: dist/NidoReplay-Setup-*.exe
+          if-no-files-found: error
+          compression-level: 0
+
+  windows:
+    name: Application Windows
+    needs: installateur
+    runs-on: windows-latest
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - uses: actions/download-artifact@v8
+        with:
+          name: installateur-windows
+          path: dist
+      - run: pip install -r windows/construire.txt
+      - shell: bash
+        run: python .github/scripts/essai_windows.py dist/NidoReplay-Setup-*.exe
+      - name: Capture de la fenêtre
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: capture-windows
+          path: dist/fenetre.png
+          if-no-files-found: ignore

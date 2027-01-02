@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Fabrique l'installateur Windows, sous Linux : python windows/construire.py dist
 
-Il faut Python 3.13, le module zstandard, Pillow, mingw-w64 et NSIS. Rien n'est à installer sous Windows :
-Python, FFmpeg et les dépendances sont dans l'installateur. Les versions sont fixées dans python.txt
+Il faut Python 3.13, les modules de construire.txt et NSIS, plus mingw-w64 pour refaire le lanceur. Rien n'est à installer sous Windows :
+Python, FFmpeg et les dépendances sont dans l'installateur. Les versions sont fixées dans python.sha256
 (paquets conda-forge, avec leur empreinte) et dans les deux requirements.txt.
 
 NidoReplay.exe, le lanceur, est repris tel quel du dépôt. « construire.py --lanceur » le refait si son code change.
@@ -44,7 +44,7 @@ def sha(data) -> str:
 def python(out: Path, cache: Path):
     """Python pour Windows et ses bibliothèques, à côté de l'exécutable."""
     (out / "DLLs").mkdir(parents=True)
-    for line in (HERE / "python.txt").read_text().splitlines():
+    for line in (HERE / "python.sha256").read_text().splitlines():
         wanted, name = line.split()
         file = cache / name
         if not file.is_file():
